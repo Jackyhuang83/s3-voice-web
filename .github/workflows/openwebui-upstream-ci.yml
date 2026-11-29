@@ -98,6 +98,25 @@ jobs:
           assert not re.search(r'\b(?:UPDATE|INSERT|DELETE)\s+config\b',data,re.I)
           print("P3_2_VOICE_STAGE_READ_ONLY_DIAG_SYNTAX_PASS")
           PY
+      - name: Read-only existing call artifact diagnosis syntax and privacy gate
+        run: |
+          bash -n deploy/openwebui/read-only-existing-call-artifacts.sh
+          python3 - <<'PY'
+          import ast
+          import re
+          from pathlib import Path
+          s=Path('deploy/openwebui/read-only-existing-call-artifacts.sh').read_text()
+          payload=s.split("<<'PY'\n",1)[1].rsplit("\nPY",1)[0]
+          ast.parse(payload)
+          for check in ("CALL_FORENSIC_READ_ONLY_PASS", "transcript_nonempty", "wav_container_mp4_mismatch",
+                        "AGGREGATED_ONLY_NOT_PER_SESSION", "startswith(b'RIFF')", "'audio'/'transcriptions'"):
+              assert check in s,check
+          for forbidden in (r'\bdocker\s+(?:restart|stop|kill|rm|run|compose\s+up)\b',
+                            r'\b(?:unlink|rename|remove|write_bytes|write_text)\(',
+                            r'\bprint\(\s*(?:audio|transcript|text|data)\s*\)'):
+              assert not re.search(forbidden,s,re.I),forbidden
+          print("P3_2_EXISTING_CALL_ARTIFACTS_PRIVACY_STATIC_PASS")
+          PY
       - name: P3-2 official live probe is syntax-valid but never executed on CI
         run: |
           python3 - <<'PY'
