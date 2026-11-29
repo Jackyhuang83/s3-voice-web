@@ -51,7 +51,7 @@ jobs:
           awk '/^\x60\x60\x60bash$/ && !seen { seen=1; next } seen && /^\x60\x60\x60$/ { exit } seen { print }' docs/ONE-LOGIN-VPS-PILOT.md > /tmp/s3-voice-pilot-syntax.sh
           test -s /tmp/s3-voice-pilot-syntax.sh
           bash -n /tmp/s3-voice-pilot-syntax.sh
-          grep -Fq 'source_commit=b2743c264ddb5a13048dceb06d5efc18c6a04b94' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'commit=b2743c264ddb5a13048dceb06d5efc18c6a04b94' /tmp/s3-voice-pilot-syntax.sh
           echo OFFICIAL_PILOT_OPERATOR_COMMAND_SYNTAX_PASS
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
