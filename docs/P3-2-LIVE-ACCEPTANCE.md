@@ -1,4 +1,48 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29: real VPS voice-stage logs narrow problem; DO NOT reset STT/TTS
+
+Owner's production-safe read-only output:
+```text
+VOICE_DIAG_CONTAINER_RUNNING_PASS
+VOICE_DIAG_DB_READ_PASS
+VOICE_DIAG_AUDIO_STT_ENGINE=local-whisper
+VOICE_DIAG_AUDIO_STT_ENGINE_SOURCE=DB
+VOICE_DIAG_AUDIO_STT_WHISPER_MODEL=base
+VOICE_DIAG_AUDIO_STT_WHISPER_MODEL_SOURCE=DB
+VOICE_DIAG_AUDIO_TTS_ENGINE=browser-tts
+VOICE_DIAG_AUDIO_TTS_ENGINE_SOURCE=DB
+VOICE_DIAG_LOCAL_WHISPER_CACHE_FILES=1
+VOICE_DIAG_STT_HTTP_RESULTS=200:7
+VOICE_DIAG_TTS_HTTP_RESULTS=NONE_SEEN
+VOICE_DIAG_CHAT_HTTP_RESULTS=200:17
+VOICE_DIAG_RESPONSES_HTTP_RESULTS=200:5
+VOICE_DIAG_STT_ENTERED_MARKERS=7
+VOICE_DIAG_STT_INITIALIZING_WHISPER_MARKERS=14
+VOICE_DIAG_STT_AUDIO_CONVERSION_FAILURE_MARKERS=0
+VOICE_DIAG_STT_AUDIO_UNSUPPORTED_MARKERS=0
+VOICE_DIAG_STT_API_FAILURE_MARKERS=0
+VOICE_DIAG_STT_NETWORK_FAILURE_MARKERS=0
+VOICE_DIAG_STT_MODEL_DOWNLOAD_FAILURE_MARKERS=16
+VOICE_DIAG_TTS_API_FAILURE_MARKERS=0
+VOICE_DIAG_LOG_WINDOW=12H
+VOICE_DIAG_COMPLETE_READ_ONLY_PASS
+```
+
+**Interpretation without false certainty:**
+- The instance's SQLite-persisted STT = local Whisper base, TTS = browser; 7 HTTP 200 STT responses prove some STT requests completed. The chat and Responses interfaces also completed some requests; **cumulative 12-hour counts cannot associate these requests with the owner's stuck Safari call**.
+- TTS HTTP count NONE is **expected when TTS engine is browser**; there is no server `/audio/speech` call in this configuration.
+- Initializing-Whisper and download-failure keyword markers are overly broad (they also match nonfatal fallback initialization/download trace lines). **Do not claim 14 failures or 16 failed downloads**. A one-file model cache also cannot prove invalid or incomplete model files.
+- Official v0.13.5 CallOverlay.svelte: `loading=true` and “Thinking…” are set **before** awaiting `transcribeAudio()`; `submitPrompt(res.text)` only follows a nonempty transcript. The overlay can therefore hang before chat, during chat, or in a downstream UI flow.
+- There are upstream precedents for **mobile call mode silent/stuck** despite working transcription/chat ([#27209](https://github.com/open-webui/open-webui/issues/27209)); [#15408](https://github.com/open-webui/open-webui/issues/15408) specifically reports STT and chat answered but no TTS with perpetual “Thinking…”, with the optional **Display Emoji in Call** enabled. These reports are analogies, **not proof** of this deployment's root cause.
+
+**Only remaining evidence request, no new VPS command or voice re-test:** inspect the **already existing** chat transcript after closing the overlay:
+1. **Neither spoken user sentence nor assistant answer is in history** → need to inspect current iPhone recording / empty transcript / call submission before touching TTS.
+2. **Spoken user sentence appears, assistant answer absent** → the STT-to-chat submission or response stream/queue must be isolated; existing normal text chat 200s are not enough.
+3. **Both spoken user sentence and assistant text reply appear** → STT and model worked for the affected call; then prioritize built-in browser TTS, mobile user-gesture/autoplay unlock and optional `Display Emoji in Call` without changing the server STT or model.
+Only after this split should any official setting or component be changed. Never alter Cloudflare/Caddy, the functioning search engine, vision or unrelated 4B services.
+
+**Feature state:** Safari voice FAIL, not accepted; PR #18 remains Draft, project metric unchanged pending real mobile voice acceptance.
+
 ## 2026-11-29: owner-reported Safari Standard voice call stuck at "Thinking..."
 
 **Owner observation (real browser):** three animated black dots, text \`正在思考…\` ("Thinking..."), and no model reply or audio output. Search, text chat and image analysis are separately accepted and MUST NOT be changed. **Safari continuous voice: FAIL, unaccepted.**
