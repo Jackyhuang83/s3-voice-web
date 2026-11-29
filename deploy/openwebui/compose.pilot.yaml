@@ -4,6 +4,9 @@
 # no homemade adapter is introduced.
 services:
   open-webui:
+    # Cap pilot memory to limit risk to other stable VPS containers.
+    mem_limit: 2g
+    pids_limit: 512
     environment:
       OPENAI_API_CONFIGS: '{"0":{"api_type":"responses"}}'
     ports:
