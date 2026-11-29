@@ -74,6 +74,36 @@ jobs:
           assert 'https://opt.vpsnat.com/v1' in Path('deploy/openwebui/compose.yaml').read_text()
           print('P3_2_OFFICIAL_LIVE_PROBE_SYNTAX_PASS')
           PY
+      - name: P3-2 existing-domain Caddyfile safety validation on official Caddy
+        run: |
+          set -Eeuo pipefail
+          bash -n deploy/openwebui/one-shot-existing-domain-cutover.sh
+          mkdir -p /tmp/p3-caddy
+          cat >/tmp/p3-caddy/original.Caddyfile <<'CADDY'
+          :8080 {
+            handle_path /webui/* {
+              respond "legacy" 200
+            }
+            handle {
+              redir /webui/
+            }
+          }
+          CADDY
+          python3 - <<'PY'
+          from pathlib import Path
+          script=Path('deploy/openwebui/one-shot-existing-domain-cutover.sh').read_text()
+          part=script.split('python3 - "$B/original.Caddyfile" "$B/candidate.Caddyfile" <<\x27PY\x27\n',1)[1].split('\nPY\n',1)[0]
+          compile(part,'cutover-caddyfile-gate','exec')
+          Path('/tmp/p3-caddy/make.py').write_text(part)
+          PY
+          python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
+          docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
+          grep -Fq 'host webvoice.cncloudx.com' /tmp/p3-caddy/candidate.Caddyfile
+          grep -Fq 'not path /webui /webui/*' /tmp/p3-caddy/candidate.Caddyfile
+          ! grep -Eq 'cloudflare.*(token|api_key)|docker (restart|rm|stop)' \
+            deploy/openwebui/one-shot-existing-domain-cutover.sh
+          echo P3_2_OFFICIAL_CADDY_NATIVE_ROUTE_CI_PASS
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
           set -eu
