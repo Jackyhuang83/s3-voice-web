@@ -38,7 +38,11 @@ if p.is_file():
         for key, _, _ in spec:
             row = con.execute('SELECT value FROM config WHERE key=?', (key,)).fetchone()
             if row:
-                values[key] = json.loads(row[0])
+                try:
+                    raw=row[0]
+                    values[key] = json.loads(raw) if isinstance(raw,(str,bytes,bytearray)) else raw
+                except (TypeError, ValueError):
+                    print('WEB_SEARCH_DIAG_SQLITE_VALUE_INVALID_'+key.upper().replace('.','_'))
         con.close()
         print('WEB_SEARCH_DIAG_SAVED_SQLITE_READ_PASS')
     except Exception as e:
@@ -59,7 +63,9 @@ for key, env, default in spec:
     v = values.get(key, os.getenv(env, default))
     rendered = str(v).lower() if isinstance(v, bool) else str(v).strip().lower()
     safe = rendered if rendered in allowed[key] else 'OTHER_OR_UNEXPECTED'
+    origin='DB' if key in values else 'ENV_DEFAULT'
     print('WEB_SEARCH_DIAG_'+key.upper().replace('.','_')+'='+safe)
+    print('WEB_SEARCH_DIAG_'+key.upper().replace('.','_')+'_SOURCE='+origin)
 PY
 
 python3 - "$NAME" <<'PY'
@@ -89,7 +95,7 @@ if not markers:
 patterns=[
 ('DDGS_OR_PROVIDER_RATE_LIMIT',r'RateLimitException|Too Many Requests|HTTP[^\n]*429|status[^\n]*429'),
 ('DDGS_OR_PROVIDER_FORBIDDEN',r'Forbidden|HTTP[^\n]*403|status[^\n]*403|captcha'),
-('DDGS_NO_RESULTS',r'No results found from web search|No search results found'),
+('DDGS_NO_RESULTS',r'No results found(?: from web search)?\\.?|No search results found|DDGSException'),
 ('DDGS_OR_PROVIDER_TIMEOUT',r'TimeoutError|ReadTimeout|ConnectTimeout|timed out|TimeoutException'),
 ('DDGS_OR_PROVIDER_NETWORK',r'ConnectError|ConnectionError|ProxyError|NameResolutionError|Temporary failure in name resolution|Network is unreachable|SSLError'),
 ('DDGS_RESULT_FORMAT',r'KeyError|TypeError|AttributeError|JSONDecodeError|IndexError'),
@@ -103,7 +109,13 @@ for i in markers[-4:]:
             classes.append(label)
             break
     else:
-        classes.append('UNCLASSIFIED_BACKEND_EXCEPTION')
+        # Do not print raw log lines, URLs, search prompts, identities, or API keys.
+        # Recognize *types* only. Current DDGS 9.14.x can collapse HTTP 202
+        # challenge pages into DDGSException("No results found.").
+        trace_types = re.findall(r'(?m)^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):',block)
+        known={'DDGSException','RatelimitException','TimeoutException','HTTPError','ConnectionError','TypeError','AttributeError','ValueError','KeyError'}
+        last=trace_types[-1].split('.')[-1] if trace_types else ''
+        classes.append('EXCEPTION_'+last.upper() if last in known else 'UNCLASSIFIED_BACKEND_EXCEPTION')
 for i,kind in enumerate(classes,1):
     print('WEB_SEARCH_DIAG_ERROR_'+str(i)+'='+kind)
 print('WEB_SEARCH_DIAG_COMPLETE_READ_ONLY_PASS')
