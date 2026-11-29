@@ -1,14 +1,9 @@
-# Isolated local VPS acceptance only. Not a public Cloudflare/Caddy route.
-# Uses exactly the base official upstream image/service/volume unchanged.
-# Native Open WebUI Responses mode reuses the existing ai.vpsnat.com/v1 API;
-# no homemade adapter is introduced.
+# Native upstream Open WebUI only. Accessible on VPS loopback, NOT public.
+# Do not configure mem_limit or memswap_limit: Docker host may have no
+# cgroup Swap controller, yet still support ordinary Docker workloads.
+# Actual host resource use is reported, not blocked by arbitrary thresholds.
 services:
   open-webui:
-    # Cap pilot memory to limit risk to other stable VPS containers.
-    mem_limit: 2g
-    # Docker Compose cap: 2 GiB RAM + up to 500 MiB swap; never unlimited swap.
-    memswap_limit: 2500m
-    pids_limit: 512
     environment:
       OPENAI_API_CONFIGS: '{"0":{"api_type":"responses"}}'
     ports:

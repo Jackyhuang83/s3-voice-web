@@ -82,3 +82,20 @@ Prerequisite gates:
 - CI must check the actual Docker Compose merging of resource limits, login script Bash syntax and declarative thresholds. Verify pin SHA and status values. User needs only run **one revised command**; prior attempt STOP was before side effects.
 
 This is still an isolated pilot. Memory/swap guards and a successful `/health` do not prove real LLM replies, current-news citations, vision, browser voice, Cloudflare Access identity or production cutover. Those acceptance conditions remain distinct.
+
+## P3 — Real VPS compatibility and production acceptance (plan revision before code)
+
+2026-11-29, the real VPS run returned `PILOT_BLOCKED: CGROUP_SWAP_CONTROLLER_UNAVAILABLE`. This error is from our own **overly restrictive preflight**, not an actual official Open WebUI startup failure. Docker explicitly allows operation without kernel swap-limit support, though precise swap accounting/limits are unavailable; see https://docs.docker.com/engine/containers/resource_constraints . The user explicitly directs us to stop imposing artificial resource limits and notes that the former WebUI is already operational.
+
+Previously P0 20%, P1 45%, P2 35% (P2-1 source 15%, P2-2 actual production 20%). **Reassign the still-unearned 20% from P2-2 to a separate P3 real-production phase:** P0 = 20%, P1 = 45%, P2 = 15%, P3 = 20%, total = 100%, earned = 80%. Previously merged preprod P2-2 sub-PRs remain zero-weight preparation, NOT production acceptance. This is a major roadmap update prior to implementation.
+
+| Phase | Weight | PR count | Deliverables and dependencies | Acceptance |
+|---|---:|---|---|---|
+| P0 Official upstream review | 20% | 2 | prior PRs #7/#8 | upstream source and security review PASS |
+| P1 Official container CI | 45% | 2 | prior PRs #9/#10 | authenticated upstream Docker /health, signup prohibition, DB persistence PASS |
+| P2 Preparation / source maturity | 15% | existing 5 focused PRs #11/#12/#13/#15/#16 | official low-RAM config, security version, native search/image CI, isolated pilot planning, swap diagnostics | source CI PASS; **no production points claimed** |
+| P3 Real deployment and cutover | 20% | 2 new PRs, P3-1 0% and P3-2 20% | P3-1 remove arbitrary Linux RAM/Swap/cgroup/disk 10GiB admission limits and unsupported Docker swap/memory flags, retain localhost-only port, name collision, Git SHA and pilot-only rollback; P3-2 authorized production integration, Cloudflare Access/model/chat/voice and safe rollback proof | P3-1 Bash syntax, Compose CI, pinned-image Docker run PASS; P3-2 only actual VPS+provider+browser tests, no manual repeated testing |
+
+Important: with Linux cgroup controller absent, Docker's `mem_limit` or `memswap_limit` can be inapplicable; remove both from the **pilot override**, while preserving all existing services by isolated Compose, localhost-only binding, and rollback if health or pre-existing running containers fail. Report host MemAvailable, SwapFree and Docker disk free as **nonblocking diagnostics**; do not silently enable extra host swap or change kernel settings. If Docker actually fails to start, surface the real Docker runtime error. Docker image size remains relevant but do not impose guessed magic minimums. The old production web site stays running throughout; no cutover of Cloudflare without verified acceptance.
+
+P3-1 is a **single fix PR**; do not keep adding new robustness PRs. The owner only performs one revised command in an existing VPS login shell. Cloudflare/Device Authentication and XiaoZhi/ASR/TTS are explicitly preserved.

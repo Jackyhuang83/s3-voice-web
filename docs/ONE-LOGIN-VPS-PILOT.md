@@ -5,7 +5,7 @@
 ## 用户仅需两步
 
 1. 使用已有 SSH 或云厂商控制台登录**希望部署新网页助手的 VPS**。须为 root；普通账号先执行 `sudo -i`。不要把登录密码、API Key 发给 ChatGPT。
-2. 在 VPS 终端完整粘贴以下命令一次。它先检查剩余资源、端口和已有容器，再核对从 GitHub 固定提交获取的官方 Compose 文件 SHA。全部通过才会在终端**隐藏输入一次模型 API Key**，启动独立容器并自动运行健康检查。
+2. 在 VPS 终端完整粘贴以下命令一次。它报告可用 RAM、Swap 和磁盘资源（仅警告、不阻断），检查端口和已有容器冲突，再核对从 GitHub 固定提交获取的官方 Compose 文件 SHA。确认配置有效后才会在终端**隐藏输入一次模型 API Key**，启动独立容器并自动运行健康检查。
 
 ```bash
 bash <<'S3_WEB'
@@ -13,7 +13,7 @@ set -Eeuo pipefail
 umask 077
 project=s3-voice-openwebui-pilot
 target=/opt/s3-voice-openwebui-pilot
-commit=ddebfe1b8d809f0ee6ed8c4a7d09e434cb3fce67
+commit=8a77faf6dc8b777b34dde459e2f47804988ec39d
 fail() { printf 'PILOT_BLOCKED: %s\n' "$1"; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "RUN_AS_ROOT_OR_SUDO_I"
@@ -29,25 +29,22 @@ swap_before="$(awk '/^SwapFree:/ {print $2; exit}' /proc/meminfo)"
 root="$(docker info --format '{{.DockerRootDir}}')"
 [ -d "$root" ] || fail "DOCKER_STORAGE_NOT_FOUND"
 disk="$(df -Pk "$root" | awk 'NR==2 {print $4}')"
-# 3 GiB RAM is the fast path, not a vendor minimum requirement.
-# Swap-assisted pilot only when physical headroom, existing swap and cgroup v2
-# together support a bounded 2 GiB RAM + 500 MiB swap container limit.
-if [ "$mem" -ge 3145728 ]; then
-  printf 'PILOT_RAM_ONLY_RESOURCE_GATE_PASS\n'
-else
-  [ "$mem" -ge 1310720 ] || fail "NEED_1_25_GIB_AVAILABLE_RAM_FOR_SWAP_ASSISTED_PILOT"
-  [ "$swap_before" -ge 786432 ] || fail "NEED_768_MIB_EXISTING_FREE_SWAP"
-  [ "$((mem + swap_before))" -ge 2359296 ] || fail "NEED_2_25_GIB_COMBINED_AVAILABLE_RAM_AND_SWAP"
-  [ "$(docker info --format '{{.CgroupVersion}}')" = "2" ] || fail "SWAP_ASSIST_REQUIRES_CGROUP_V2"
-  [ -r /sys/fs/cgroup/memory.swap.max ] || fail "CGROUP_SWAP_CONTROLLER_UNAVAILABLE"
-  printf 'PILOT_BOUNDED_SWAP_ASSIST_RESOURCE_GATE_PASS\n'
+# Diagnostic only. No invented RAM, Swap, cgroup or disk gate.
+# This VPS may run Docker without cgroup Swap accounting.
+printf 'PILOT_HOST_RAM_AVAILABLE_MIB=%s\n' "$((mem / 1024))"
+printf 'PILOT_HOST_SWAP_FREE_MIB=%s\n' "$((swap_before / 1024))"
+printf 'PILOT_DOCKER_DISK_FREE_MIB=%s\n' "$((disk / 1024))"
+if [ "$mem" -lt 524288 ]; then
+  printf 'PILOT_WARNING_LOW_AVAILABLE_RAM_EXISTING_SERVICES_MAY_SLOW\n'
 fi
-[ "$disk" -ge 10485760 ] || fail "NEED_10_GIB_FREE_DOCKER_DISK"
+if [ "$disk" -lt 2097152 ]; then
+  printf 'PILOT_WARNING_LOW_DOCKER_DISK_EXISTING_SERVICES_MAY_BE_AFFECTED\n'
+fi
 preexisting_ids="$(docker ps -q --no-trunc | sort)"
 if ss -H -lnt '( sport = :18081 )' | grep -q .; then fail "PORT_18081_IN_USE"; fi
 if docker ps -a --format '{{.Names}}' | grep -q "^$project-"; then fail "PILOT_CONTAINER_EXISTS"; fi
 if docker volume ls --format '{{.Name}}' | grep -q "^$project"_ ; then fail "PILOT_VOLUME_EXISTS"; fi
-printf 'PILOT_READONLY_RESOURCE_GATE_PASS\n'
+printf 'PILOT_COMPATIBILITY_PREFLIGHT_PASS\n'
 
 pilot_started=0
 stage="$(mktemp -d /tmp/s3-web-pilot.XXXXXXXX)"
@@ -70,7 +67,7 @@ curl --fail --silent --show-error --location --retry 2 --proto '=https' \
   "$url/compose.pilot.yaml" -o "$stage/compose.pilot.yaml"
 [ "$(git hash-object "$stage/compose.yaml")" = "ecd82855697c1be6ea405dde71178446d88cc48a" ] ||
   fail "OFFICIAL_COMPOSE_HASH_MISMATCH"
-[ "$(git hash-object "$stage/compose.pilot.yaml")" = "096975a20df15fb854eb5b7e78312e2075399c50" ] ||
+[ "$(git hash-object "$stage/compose.pilot.yaml")" = "d4a3d4d9b22e8f1df8fb87c8341b8feeeee0dae1" ] ||
   fail "PILOT_OVERLAY_HASH_MISMATCH"
 printf 'PILOT_PINNED_SOURCES_PASS\n'
 
@@ -113,8 +110,12 @@ done
 sleep 12
 mem_after="$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo)"
 swap_after="$(awk '/^SwapFree:/ {print $2; exit}' /proc/meminfo)"
-[ "$mem_after" -ge 786432 ] || fail "POST_START_RAM_RESERVE_BELOW_768_MIB"
-[ "$((swap_after + 262144))" -ge "$swap_before" ] || fail "POST_START_SWAP_USAGE_INCREASE_ABOVE_256_MIB"
+# Report host resource use after startup without false cgroup/Swap admission failures.
+printf 'PILOT_POST_START_RAM_AVAILABLE_MIB=%s\n' "$((mem_after / 1024))"
+printf 'PILOT_POST_START_SWAP_FREE_MIB=%s\n' "$((swap_after / 1024))"
+if [ "$mem_after" -lt 262144 ]; then
+  printf 'PILOT_WARNING_POST_START_LOW_RAM\n'
+fi
 if [ -n "$preexisting_ids" ]; then
   while IFS= read -r old_id; do
     [ -n "$old_id" ] || continue
@@ -122,7 +123,7 @@ if [ -n "$preexisting_ids" ]; then
       fail "PREEXISTING_RUNNING_CONTAINER_CHANGED"
   done <<< "$preexisting_ids"
 fi
-printf 'PILOT_POST_START_RAM_SWAP_AND_EXISTING_CONTAINERS_PASS\n'
+printf 'PILOT_EXISTING_RUNNING_CONTAINERS_PRESERVED_PASS\n'
 printf 'PILOT_OPENWEBUI_HEALTH_PASS\n'
 printf 'PILOT_LOCAL_PORT_ONLY_127.0.0.1_18081_PASS\n'
 printf 'PILOT_STABLE_WEBSITE_AND_XIAOZHI_UNCHANGED\n'
@@ -133,11 +134,11 @@ S3_WEB
 
 ## 安全与验收范围
 
-- **3 GiB RAM 只是旧的保守快路径，并非 Open WebUI 官方最低要求**。当前门禁可接受 *现有* Swap：至少 1.25 GiB `MemAvailable`、768 MiB `SwapFree`，两者相加至少 2.25 GiB，且内核必须支持 cgroup v2 Swap 限制；否则在拉取镜像前退出。绝不创建 Swap 文件、调整系统内存参数或占用所有剩余 Swap。Docker 数据盘仍须至少 10 GiB 空闲。
-- **自动保护旧服务**：启动后复查剩余 RAM 至少 768 MiB、主机 SwapFree 消耗增加不超过 256 MiB、原有运行中容器仍处于 Running；失败则只停止这次创建的隔离实例，保留它的配置/数据卷以便核对。
-- Compose 的唯一新增部署配置是独立测试实例的 127.0.0.1:18081 回环端口、2 GiB 容器 RAM 上限 + 最多 500 MiB 的容器 Swap 上限（Compose 的 `memswap_limit: 2500m` 是 RAM+Swap 总上限），以及上游内置 Responses API 模式。不公开服务端口、不修改旧 Caddy/Cloudflare Tunnel/Access，也不加入任何自写搜索、识图或语音功能。
+- **完全移除我之前人为设置的 RAM、Swap、cgroup v2 和 10 GiB 磁盘空间准入门槛。** 脚本只显示当前 RAM/Swap/Docker 存储剩余量和过低时的风险提示，不因缺少 `memory.swap.max` 而停止。Docker 如果真实无法运行则以其自身报错为准；低资源 VPS 使用 Swap 可能导致现有语音服务变慢。不会新建 Swap 文件或修改系统参数。
+- **自动保护旧服务**：启动后只读报告 RAM/Swap 使用情况并检查原有运行中的 Docker 容器仍然处于 Running；若实例启动或存活检查失败、发现旧容器停止，则只停止本次创建的隔离实例，保留其配置/数据卷以便核对。无法保证旧服务性能不受影响，因此观察到显著卡顿时应主动停止 pilot。
+- Compose 的唯一新增部署配置是独立测试实例的 127.0.0.1:18081 回环端口、**不设置任何 Docker RAM/Swap/pids 限额**（兼容没有 cgroup Swap controller 的 VPS），保留上游原生 Responses API 模式。不公开服务端口、不修改旧 Caddy/Cloudflare Tunnel/Access，也不加入任何自写搜索、识图或语音功能。
 - API Key 只保存在 VPS 上新目录的 .env.private，权限 600；独立管理员是 pilot.owner@example.com，随机密码仅保存在 /opt/s3-voice-openwebui-pilot/admin-password.txt，权限 600。**脚本不会打印这两项秘密**。
-- 资源门禁、官方镜像启动以及本地 /health 是自动验收；只能证明独立实例正常，不等于模型真实回复、图片理解、新闻引用、浏览器麦克风或正式网站切换已经通过。
+- 兼容性检查、官方镜像启动以及本地 /health 是自动验收；只能证明独立实例正常，不等于模型真实回复、图片理解、新闻引用、浏览器麦克风或正式网站切换已经通过。
 - 如果配置中的模型网关没有可发现的 /models 列表，可在 Open WebUI 官方 Connections 里设置 Model IDs；本部署没有自制 API 兼容代理。上游 v0.13.5 官方源码支持 `OPENAI_API_CONFIGS` 的 `api_type=responses`。
 
 ## 访问与回退
@@ -154,4 +155,4 @@ cd /opt/s3-voice-openwebui-pilot && docker compose -f compose.yaml -f compose.pi
 
 如果需要反馈，只粘贴最后的 `PILOT_...` 状态行。不要发 API Key、管理员密码、models.json 或全量 Docker 环境。历史旧网页及设备语音服务全部保持原样。
 
-GDGS：既定 P2-2 范围内仅新增一次零权重的 Compose/运维手册 PR，生产 20% 验收仍以真实上线证据为准。
+GDGS：P3-1 是零权重的 VPS 兼容性修复 PR，下一项 P3-2（20%）仍须真实的生产模型及入口验收；GitHub CI 不等于生产验收。
