@@ -1,0 +1,68 @@
+name: Production Cloudflare Edge read-only verification
+
+# Zero credentials. Only HTTPS GET, no redirect follows, no VPS changes.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/production-edge-readonly.yml'
+      - 'docs/PRODUCTION-EDGE-ACCEPTANCE.md'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/production-edge-readonly.yml'
+      - 'docs/PRODUCTION-EDGE-ACCEPTANCE.md'
+  workflow_dispatch:
+
+jobs:
+  cloudflare-public-edge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Validate DNS, certificate and unauthenticated Cloudflare Access
+        shell: bash
+        run: |
+          set -euo pipefail
+          hostname=webvoice.cncloudx.com
+          origin="https://$hostname"
+          getent ahosts "$hostname" >/dev/null
+          echo "PRODUCTION_EDGE_DNS_PASS"
+
+          # Do not use -L; never follow a private Access login.
+          for path in /webui/ /webui/api/models /webui/api/session /webui/api/chat; do
+            header_file="$(mktemp)"
+            trap 'rm -f "$header_file"' EXIT
+            status="$(curl --proto '=https' --connect-timeout 12 --max-time 28 \
+              --retry 2 --retry-delay 2 --silent --show-error \
+              --output /dev/null --dump-header "$header_file" \
+              --write-out '%{http_code}' "$origin$path")"
+            [[ "$status" =~ ^[0-9]{3}$ ]] || {
+              echo "PRODUCTION_EDGE_UNEXPECTED_RESPONSE_FORMAT"; exit 1;
+            }
+            echo "PRODUCTION_EDGE_HTTP_STATUS path=$path status=$status"
+
+            # 401/403 protect unauthenticated requests. Redirects must
+            # target Cloudflare Access login, not unknown locations.
+            case "$status" in
+              401|403)
+                echo "PRODUCTION_EDGE_UNAUTH_BLOCKED_PASS path=$path"
+                ;;
+              301|302|303|307|308)
+                location="$(sed -nE 's/^[Ll]ocation:[[:space:]]*(.*)/\1/p' "$header_file" | tail -n1 | tr -d '\r')"
+                if [[ "$location" == *"/cdn-cgi/access/"* ]] || [[ "$location" == *".cloudflareaccess.com/"* ]]; then
+                  echo "PRODUCTION_EDGE_ACCESS_REDIRECT_PASS path=$path"
+                else
+                  echo "PRODUCTION_EDGE_NON_ACCESS_REDIRECT_BLOCKED path=$path"
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "PRODUCTION_EDGE_AUTH_OR_ROUTE_BLOCKED path=$path"
+                exit 1
+                ;;
+            esac
+            rm -f "$header_file"
+            trap - EXIT
+          done
+          echo "PRODUCTION_EDGE_READ_ONLY_ACCEPTANCE_PASS"
