@@ -1,4 +1,19 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## Historical evidence audit: old XiaoZhi-backed WebUI DID speak (2026-11-27/28)
+
+The owner recalled that the earlier homebuilt webpage voice used existing xiaozhi-server. This is verified from immutable Git history in the old repository:
+
+- Historical recovery commit fba9f4a77a665842baade41f4c27637223e659ea (Jackyhuang83/s3-voice-4b-proxy), prior to deletion commit 62c900efbe8027139920da3d61ad39c309051573 (PR #65). Git history still contains the deleted WebUI source.
+- docs/ai/P2-WEBUI-AUDIO.md explicitly documents **2026-11-28 owner-observed at least one successful full iPhone Safari voice turn**, while also recording intermittent recognition failure, slow replies, and **no 10-minute continuous voice acceptance**. Hence historic "ever worked" = YES; "fully stable" = NO.
+- webui/audio-ui.mjs describes a distinct voice pipeline: Safari Mic -> AudioWorklet PCM resampling -> mature libopus-wasm@0.4.1 (raw Opus 16kHz mono/60ms) -> secure browser /webui/ws -> bounded Caddy authenticated proxy -> existing xiaozhi-server v0.9.8 (VoskASR/GenericGPTLLM/EdgeTTS) -> server-side STT/TTS messages and raw Opus bytes -> browser playback. The server handles the actual speech and AI processing. Call was half-duplex while TTS played; barge-in not accepted.
+- deploy/ai/webui/Caddyfile.fragment forwards /webui/ws to s3-voice-ai-server:8000/xiaozhi/v1/ behind owner forward_auth; tools/ai/webui_auth.py lines 202-240 obtains the internal short-lived WS token through private OTA. No user-facing device credentials.
+- Historic browser text chat was separate: webui/app.js called /webui/api/chat (SSE). That older xiaozhi voice did not automatically share the current official Open WebUI message history, source citations or LLM settings.
+- Current official Open WebUI v0.13.5 is a different right-call architecture: Safari MediaRecorder -> local faster-whisper -> chat -> browser speechSynthesis. Old XiaoZhi voice success does not mean the present CallOverlay already works, and a simple admin toggle cannot swap it to XiaoZhi.
+- The mature official xinnan-tech/xiaozhi-esp32-server repository also has a browser digital-human module (main/digital-human/README.md, index.html and js/core/network/websocket.js) that can be considered for reuse. Its exact compatibility with the pinned 0.9.8 server, browser authentication, iPhone Safari, and CPU/RAM must be verified before any deployment or integration.
+- Safety constraint: preserve working text, image, DDGS, private access and A03/A04/4B. No restoring deleted homegrown runtime, changing production routes, restarting containers or custom integration development just from this history audit.
+
+Conclusion: owner's recollection is correct. Prefer investigating mature official XiaoZhi browser module reuse over speculative Whisper/TTS rewrites. Current Safari voice remains unaccepted.
+
 ## 2026-11-29: existing-call artifacts — five Safari MP4-in-WAV all yielded NONEMPTY Whisper text
 
 **Real VPS forensic output after user observed RIGHT call had no persisted chat transcript:**
