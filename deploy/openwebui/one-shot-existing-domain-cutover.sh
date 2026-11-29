@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# P3-2. Official Docker network connect + Caddy validate/reload only.
+# Preserve existing Cloudflare hostname, Access, Tunnel, 4B and legacy /webui/.
+set -Eeuo pipefail
+umask 077
+fail() { echo "PILOT_BLOCKED_$1" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail ROOT_REQUIRED
+for cmd in docker curl python3 flock cmp mktemp; do command -v "$cmd" >/dev/null || fail "MISSING_TOOL_$cmd"; done
+D=/opt/s3-voice-openwebui-pilot
+G=s3-voice-webui-gateway
+T=s3-voice-ai-tunnel
+P=s3-voice-openwebui-pilot-open-webui-1
+N=s3-voice-ai-edge_front
+H=webvoice.cncloudx.com
+[ -d "$D" ] || fail PILOT_MISSING
+cd "$D"
+exec 9>.cutover.lock
+flock -n 9 || fail ALREADY_RUNNING
+for c in "$G" "$T" "$P"; do
+  [ "$(docker inspect -f '{{.State.Running}}' "$c")" = true ] || fail CONTAINER_DOWN
+done
+docker network inspect "$N" >/dev/null
+docker network connect --help | grep -Fq -- '--gw-priority' || fail DOCKER_GW_PRIORITY_UNAVAILABLE
+curl -fsS --max-time 12 http://127.0.0.1:18081/health >/dev/null || fail PILOT_UNHEALTHY
+# Never follow Access login redirects or send cookies/credentials.
+access_check() {
+  local code loc f
+  f="$(mktemp)"
+  code="$(curl -sS --proto '=https' --connect-timeout 9 --max-time 25 \
+    -o /dev/null -D "$f" -w '%{http_code}' "https://$H$1")" || { rm -f "$f"; return 1; }
+  loc="$(sed -nE 's/^[Ll]ocation:[[:space:]]*(.*)/\1/p' "$f" | tail -n1 | tr -d '\r')"
+  rm -f "$f"
+  case "$code" in
+    401|403) return 0 ;;
+    301|302|303|307|308)
+      case "$loc" in *'/cdn-cgi/access/'*|*'.cloudflareaccess.com/'*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+for path in / /_app/immutable/ /api/v1/auths/signin /webui/; do
+  access_check "$path" || fail EXISTING_ACCESS_NOT_COVERING_ROOT
+done
+echo PILOT_EXISTING_ACCESS_ROOT_PASS
+# The actual mounted Caddyfile must be exactly the running gateway's source.
+SRC="$(docker inspect "$G" --format '{{json .Mounts}}' |
+python3 -c 'import json,sys; x=[m["Source"] for m in json.load(sys.stdin) if m.get("Type")=="bind" and m.get("Destination")=="/etc/caddy/Caddyfile"]; assert len(x)==1; print(x[0])')" || fail CADDY_BIND_MOUNT_UNKNOWN
+[ -f "$SRC" ] && [ ! -L "$SRC" ] || fail CADDY_SOURCE_UNSAFE
+docker exec "$G" caddy version >/dev/null || fail NOT_CADDY
+B="$(mktemp -d "$D/p3-2-rollback.XXXXXXXX")"
+chmod 700 "$B"
+cp -p "$SRC" "$B/original.Caddyfile"
+chmod 600 "$B/original.Caddyfile"
+docker cp "$G:/etc/caddy/Caddyfile" "$B/inside.Caddyfile" >/dev/null
+cmp -s "$B/original.Caddyfile" "$B/inside.Caddyfile" || fail CADDY_MOUNT_DRIFT
+docker exec "$G" sh -c 'wget -qO- http://127.0.0.1:2019/config/' >"$B/active.json" ||
+fail CADDY_ADMIN_UNAVAILABLE
+docker exec "$G" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile \
+  >"$B/adapted.json" 2>/dev/null || fail CADDY_ADAPT_FAILED
+python3 - "$B/active.json" "$B/adapted.json" <<'PY'
+import json,sys
+from pathlib import Path
+try:
+    a=json.loads(Path(sys.argv[1]).read_text())
+    b=json.loads(Path(sys.argv[2]).read_text())
+    assert a==b
+except (ValueError,AssertionError):
+    raise SystemExit("PILOT_BLOCKED_CADDY_ACTIVE_CONFIG_DIFFERS_FROM_FILE")
+PY
+python3 - "$B/original.Caddyfile" "$B/candidate.Caddyfile" <<'PY'
+import re,sys
+from pathlib import Path
+original=Path(sys.argv[1]).read_text()
+lines=original.splitlines(keepends=True)
+positions=[i for i,s in enumerate(lines) if re.fullmatch(
+    r'\s*(?:http://)?(?::8080|0\.0\.0\.0:8080)\s*\{\s*(?:#.*)?\n?',s)]
+if len(positions)!=1 or '@s3_openwebui_root' in original:
+    raise SystemExit("PILOT_BLOCKED_CADDY_SITE_NOT_RECOGNIZED")
+lines.insert(positions[0]+1,'''  @s3_openwebui_root {
+    host webvoice.cncloudx.com
+    not path /webui /webui/*
+  }
+  handle @s3_openwebui_root {
+    reverse_proxy s3-voice-openwebui-pilot:8080
+  }
+
+''')
+Path(sys.argv[2]).write_text(''.join(lines))
+PY
+docker cp "$B/candidate.Caddyfile" "$G:/tmp/p3-2-candidate.Caddyfile" >/dev/null
+docker exec "$G" caddy validate --config /tmp/p3-2-candidate.Caddyfile --adapter caddyfile >/dev/null ||
+fail CADDY_VALIDATION_FAILED
+echo PILOT_OFFICIAL_CADDY_VALIDATION_PASS
+
+ATTACHED=0
+RELOADED=0
+WRITTEN=0
+COMPLETE=0
+rollback() {
+  local rc=$?
+  trap - EXIT
+  if [ "$COMPLETE" = 0 ]; then
+    if [ "$WRITTEN" = 1 ]; then
+      python3 - "$SRC" "$B/original.Caddyfile" <<'PY' || echo PILOT_HOST_ROLLBACK_FAILED >&2
+import os,sys
+data=open(sys.argv[2],"rb").read()
+with open(sys.argv[1],"r+b",buffering=0) as f:
+    f.seek(0);f.write(data);f.truncate();os.fsync(f.fileno())
+PY
+    fi
+    if [ "$RELOADED" = 1 ]; then
+      docker exec "$G" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+        echo PILOT_CADDY_ROLLBACK_FAILED >&2
+    fi
+    if [ "$ATTACHED" = 1 ]; then
+      docker network disconnect "$N" "$P" >/dev/null 2>&1 || echo PILOT_NETWORK_ROLLBACK_FAILED >&2
+    fi
+    echo PILOT_CUTOVER_NOT_ACCEPTED_ROLLBACK_ATTEMPTED >&2
+  fi
+  exit "$rc"
+}
+trap rollback EXIT
+BEFORE="$(docker ps --format '{{.Names}}:{{.ID}}' | sort)"
+STABLE="$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$G" "$T")"
+if docker inspect "$P" --format '{{json .NetworkSettings.Networks}}' |
+  python3 -c 'import json,sys; d=json.load(sys.stdin);sys.exit(0 if "s3-voice-ai-edge_front" in d else 1)'
+then
+  docker inspect "$P" --format '{{json .NetworkSettings.Networks}}' |
+    python3 -c 'import json,sys; d=json.load(sys.stdin);assert "s3-voice-openwebui-pilot" in (d["s3-voice-ai-edge_front"].get("Aliases") or [])' ||
+    fail ALREADY_ATTACHED_WITH_WRONG_ALIAS
+else
+  docker network connect --gw-priority=-1 --alias s3-voice-openwebui-pilot "$N" "$P" ||
+    fail DOCKER_NETWORK_CONNECT
+  ATTACHED=1
+fi
+docker inspect "$P" --format '{{json .NetworkSettings.Networks}}' |
+  python3 -c 'import json,sys;d=json.load(sys.stdin);assert "s3-voice-openwebui-pilot_pilot" in d and "s3-voice-ai-edge_front" in d' ||
+  fail PILOT_ORIGINAL_NETWORK_LOST
+IP="$(docker inspect "$G" --format '{{(index .NetworkSettings.Networks "s3-voice-ai-edge_front").IPAddress}}')"
+[ -n "$IP" ] || fail GATEWAY_IP_UNKNOWN
+old="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
+fail OLD_WEBUI_ORIGIN_UNREACHABLE
+case "$old" in 200|301|302|303|307|308) ;; *) fail OLD_WEBUI_ORIGIN_ERROR ;; esac
+
+RELOADED=1
+docker exec "$G" caddy reload --config /tmp/p3-2-candidate.Caddyfile --adapter caddyfile >/dev/null ||
+fail NATIVE_CADDY_RELOAD_FAILED
+status="$(curl -sS --max-time 20 -H "Host: $H" -o "$B/new-root.html" -w '%{http_code}' "http://$IP:8080/")" ||
+fail NEW_ROOT_UPSTREAM_UNREACHABLE
+[ "$status" = 200 ] || fail NEW_ROOT_STATUS
+grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html" || fail NEW_ROOT_CONTENT
+newold="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
+fail OLD_WEBUI_LOST
+[ "$old" = "$newold" ] || fail OLD_WEBUI_CHANGED
+for path in / /_app/immutable/ /api/v1/auths/signin /webui/; do
+  access_check "$path" || fail ACCESS_POST_CUTOVER
+done
+[ "$BEFORE" = "$(docker ps --format '{{.Names}}:{{.ID}}' | sort)" ] || fail DOCKER_RUNNING_SET_CHANGED
+[ "$STABLE" = "$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$G" "$T")" ] ||
+fail GATEWAY_OR_TUNNEL_RESTARTED
+
+# Persist already-validated config to existing bind mount, preserving its inode.
+cmp -s "$SRC" "$B/original.Caddyfile" || fail CADDY_HOST_SOURCE_CONCURRENT_EDIT
+WRITTEN=1
+python3 - "$SRC" "$B/candidate.Caddyfile" <<'PY'
+import os,sys
+data=open(sys.argv[2],"rb").read()
+with open(sys.argv[1],"r+b",buffering=0) as f:
+    f.seek(0);f.write(data);f.truncate();os.fsync(f.fileno())
+PY
+docker cp "$G:/etc/caddy/Caddyfile" "$B/mounted-after.Caddyfile" >/dev/null
+cmp -s "$B/candidate.Caddyfile" "$B/mounted-after.Caddyfile" || fail CADDY_PERSISTENCE_DIFFERS
+docker exec "$G" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null ||
+fail PERSISTENT_CONFIG_INVALID
+rm -f "$B/new-root.html" "$B/inside.Caddyfile" "$B/mounted-after.Caddyfile"
+COMPLETE=1
+echo PILOT_EXISTING_HOSTNAME_ACCESS_REUSED_PASS
+echo PILOT_OFFICIAL_OPENWEBUI_ROOT_LIVE_PASS
+echo PILOT_OLD_WEBUI_PATH_PRESERVED_PASS
+echo PILOT_CADDY_PERSISTED_WITH_BACKUP_PASS
+echo PILOT_OLD_TUNNEL_GATEWAY_NO_RESTART_PASS
+echo PILOT_BACKUP_PRIVATE_DIR="$B"
+echo PILOT_IPHONE_SAFARI_VOICE_AND_SOURCED_CHAT_NOT_YET_VERIFIED
