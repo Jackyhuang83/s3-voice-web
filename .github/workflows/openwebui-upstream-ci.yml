@@ -5,6 +5,8 @@ on:
     paths:
       - 'deploy/openwebui/**'
       - '.github/workflows/openwebui-upstream-ci.yml'
+      - 'docs/ONE-LOGIN-VPS-PILOT.md'
+      - 'docs/P3-2-LIVE-ACCEPTANCE.md'
   push:
     branches:
       - 'main'
@@ -29,6 +31,7 @@ jobs:
             .services["open-webui"].environment.DATABASE_POOL_SIZE == "8"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_CACHE_SIZE == "-2000"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_MMAP_SIZE == "0"
+            and .services["open-webui"].environment.OPENAI_API_BASE_URL == "https://opt.vpsnat.com/v1"
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_WEB_LOADER == "True"
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL == "True"
           '
@@ -51,14 +54,30 @@ jobs:
           awk '/^\x60\x60\x60bash$/ && !seen { seen=1; next } seen && /^\x60\x60\x60$/ { exit } seen { print }' docs/ONE-LOGIN-VPS-PILOT.md > /tmp/s3-voice-pilot-syntax.sh
           test -s /tmp/s3-voice-pilot-syntax.sh
           bash -n /tmp/s3-voice-pilot-syntax.sh
-          grep -Fq 'commit=8a77faf6dc8b777b34dde459e2f47804988ec39d' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'commit=2d71b2ec2b42db040d26ce05af5c2f135c0681dd' /tmp/s3-voice-pilot-syntax.sh
           grep -Fq 'PILOT_COMPATIBILITY_PREFLIGHT_PASS' /tmp/s3-voice-pilot-syntax.sh
           grep -Fq 'PILOT_NEW_CONTAINER_STOPPED_ON_FAILED_GATE' /tmp/s3-voice-pilot-syntax.sh
           ! grep -Eq 'CGROUP_SWAP_CONTROLLER_UNAVAILABLE|NEED_3_GIB_AVAILABLE_RAM|NEED_768_MIB_EXISTING_FREE_SWAP|POST_START_SWAP_USAGE_INCREASE_ABOVE_256_MIB' /tmp/s3-voice-pilot-syntax.sh
           echo OFFICIAL_PILOT_OPERATOR_COMMAND_SYNTAX_PASS
+      - name: P3-2 official live probe is syntax-valid but never executed on CI
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast
+          content = Path('docs/P3-2-LIVE-ACCEPTANCE.md').read_text()
+          block = content.split('~~~bash\n', 1)[1].split('\n~~~', 1)[0]
+          script = block.split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+          ast.parse(script)
+          assert '/openai/responses' in script
+          assert '127.0.0.1:18081' in script
+          assert 'api/v1/auths/signin' in script
+          assert 'https://opt.vpsnat.com/v1' in Path('deploy/openwebui/compose.yaml').read_text()
+          print('P3_2_OFFICIAL_LIVE_PROBE_SYNTAX_PASS')
+          PY
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
           set -eu
           grep -Fx '    image: ghcr.io/open-webui/open-webui:v0.13.5' deploy/openwebui/compose.yaml
           ! grep -nE '(ports:|network_mode:|webui_auth|webui_text|webchat_official_release|audio-opus|audio-worklet|s3-voice-ai-edge|s3-voice-ai-server|/opt/s3-voice-webui)' deploy/openwebui/compose.yaml
           ! git ls-files deploy/openwebui | grep -E '(^|/)\.env\.private$'
+
