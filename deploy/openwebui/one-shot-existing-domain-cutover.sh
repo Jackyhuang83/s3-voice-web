@@ -143,7 +143,8 @@ insertion='''  @s3_legacy_root_except_webvoice {
 '''
 lines.insert(site[0]+1,insertion)
 Path(sys.argv[2]).write_text(''.join(lines))
-PY# Caddy official "adapt --config - --validate" supports stdin. No writes to read-only container rootfs.
+PY
+# Caddy official "adapt --config - --validate" supports stdin. No writes to read-only container rootfs.
 docker exec -i -w /etc/caddy "$G" caddy adapt --config - --adapter caddyfile --validate \
   < "$B/candidate.Caddyfile" >/dev/null 2>&1 ||
 fail CADDY_STDIN_VALIDATION_FAILED
