@@ -29,6 +29,8 @@ jobs:
             .services["open-webui"].environment.DATABASE_POOL_SIZE == "8"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_CACHE_SIZE == "-2000"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_MMAP_SIZE == "0"
+            and .services["open-webui"].environment.BYPASS_WEB_SEARCH_WEB_LOADER == "True"
+            and .services["open-webui"].environment.BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL == "True"
           '
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
