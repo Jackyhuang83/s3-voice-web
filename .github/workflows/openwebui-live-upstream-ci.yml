@@ -86,6 +86,63 @@ jobs:
         run: |
           docker compose -f deploy/openwebui/compose.yaml exec -T open-webui             python3 -c "import importlib.util; assert importlib.util.find_spec('ddgs') is not None"
           echo UPSTREAM_DDGS_PRESENT_PASS
+      - name: Verify native upstream DDGS real search and authenticated PNG upload
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml exec -T open-webui python3 - <<'PY'
+          import io
+          import json
+          import os
+          import urllib.request
+          from PIL import Image
+          
+          base = "http://127.0.0.1:8080"
+          login = urllib.request.Request(
+              base + "/api/v1/auths/signin",
+              data=json.dumps({"email": os.environ["WEBUI_ADMIN_EMAIL"],
+                               "password": os.environ["WEBUI_ADMIN_PASSWORD"]}).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST")
+          with urllib.request.urlopen(login, timeout=20) as resp:
+              account = json.loads(resp.read(65536))
+          token = account.get("token")
+          if account.get("role") != "admin" or not isinstance(token, str) or not token:
+              raise SystemExit("UPSTREAM_AUTH_TOKEN_UNAVAILABLE")
+          headers = {"Authorization": "Bearer " + token}
+          
+          search = urllib.request.Request(
+              base + "/api/v1/retrieval/process/web/search",
+              data=json.dumps({"queries": ["Open WebUI official GitHub repository"]}).encode(),
+              headers={**headers, "Content-Type": "application/json"},
+              method="POST")
+          with urllib.request.urlopen(search, timeout=90) as resp:
+              answer = json.loads(resp.read(300000))
+          items = answer.get("items", [])
+          if (not answer.get("status") or not isinstance(items, list)
+                  or not any(isinstance(x, dict) and
+                             isinstance(x.get("link"), str) and
+                             x["link"].startswith("https://") for x in items)):
+              raise SystemExit("UPSTREAM_NATIVE_DDGS_SEARCH_NO_HTTPS_RESULTS")
+          print("UPSTREAM_NATIVE_DDGS_SEARCH_RESULTS_PASS", flush=True)
+          
+          png = io.BytesIO()
+          Image.new("RGB", (4, 4), (0, 0, 255)).save(png, format="PNG")
+          boundary = "S3VoiceCIOnlyNativeUploadBoundary"
+          body = (b"--" + boundary.encode() + b"\r\n"
+                  + b'Content-Disposition: form-data; name="file"; filename="blue-test.png"\r\n'
+                  + b"Content-Type: image/png\r\n\r\n"
+                  + png.getvalue() + b"\r\n"
+                  + b"--" + boundary.encode() + b"--\r\n")
+          upload = urllib.request.Request(
+              base + "/api/v1/files/?process=false",
+              data=body,
+              headers={**headers, "Content-Type": "multipart/form-data; boundary=" + boundary},
+              method="POST")
+          with urllib.request.urlopen(upload, timeout=30) as resp:
+              record = json.loads(resp.read(65536))
+          if not isinstance(record.get("id"), str) or not record["id"]:
+              raise SystemExit("UPSTREAM_NATIVE_IMAGE_UPLOAD_MISSING_ID")
+          print("UPSTREAM_NATIVE_IMAGE_UPLOAD_PASS", flush=True)
+          PY
       - name: Check official database and authentication survive an upstream restart
         run: |
           docker compose -f deploy/openwebui/compose.yaml exec -T open-webui python3 -c "from pathlib import Path; assert Path('/app/backend/data/webui.db').is_file()"
