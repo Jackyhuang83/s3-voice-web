@@ -1,0 +1,31 @@
+name: Open WebUI upstream-only configuration
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/openwebui/**'
+      - '.github/workflows/openwebui-upstream-ci.yml'
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'deploy/openwebui/**'
+      - '.github/workflows/openwebui-upstream-ci.yml'
+
+jobs:
+  compose-and-boundary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure throwaway CI-only placeholders
+        run: cp deploy/openwebui/.env.example deploy/openwebui/.env.private
+      - name: Docker Compose official validation
+        run: docker compose -f deploy/openwebui/compose.yaml config --quiet
+      - name: Only vanilla official image; no public ports or A03/A04 reference
+        run: |
+          set -eu
+          grep -Fx '    image: ghcr.io/open-webui/open-webui:v0.13.4' deploy/openwebui/compose.yaml
+          ! grep -nE '(ports:|network_mode:|webui_auth|webui_text|webchat_official_release|audio-opus|audio-worklet|s3-voice-ai-edge|s3-voice-ai-server|/opt/s3-voice-webui)' deploy/openwebui/compose.yaml
+          ! git ls-files deploy/openwebui | grep -E '(^|/)\.env\.private$'
