@@ -99,6 +99,23 @@ jobs:
           python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
+          docker run -d --name p3-native-caddy -p 127.0.0.1:19091:8080 \
+            -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy run --config /work/candidate.Caddyfile --adapter caddyfile >/dev/null
+          trap 'docker rm -f p3-native-caddy >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 25); do
+            if curl --silent --max-time 2 -H 'Host: webvoice.cncloudx.com' \
+                http://127.0.0.1:19091/webui/ | grep -Fq legacy; then break; fi
+            sleep 1
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/webui/)" = 200
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/)" = 502
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: voice.cncloudx.com' http://127.0.0.1:19091/)" = 200
+          docker rm -f p3-native-caddy >/dev/null
+          trap - EXIT
           grep -Fq 'host webvoice.cncloudx.com' /tmp/p3-caddy/candidate.Caddyfile
           grep -Fq 'not path /webui /webui/*' /tmp/p3-caddy/candidate.Caddyfile
           ! grep -Eq 'cloudflare.*(token|api_key)|docker (restart|rm|stop)' \
