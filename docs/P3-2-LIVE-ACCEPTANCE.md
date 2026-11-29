@@ -1,5 +1,19 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
 
+## 2026-11-29: User-observed raw \`<code_interpreter>\` instead of sourced search
+
+**User-provided actual output after changing Function Calling to Legacy:** the assistant said it would use Python to search, then printed a raw \`<code_interpreter type="code" lang="python">\` block containing \`pyodide.http.pyfetch\` calls for Google/Bing RSS. The output contained **no verified search results, no actual search tool status, and no source citations**. This is **FAIL**, not evidence that search ran. Do not change the provider, DDGS engine, Caddy, Access, or audio.
+
+**Precise upstream implementation evidence:** In Open WebUI v0.13.5 \`backend/open_webui/utils/middleware.py\` lines ~2476-2492, if the chat has both \`features.code_interpreter\` and \`params.function_calling='legacy'\`, the server adds \`DEFAULT_CODE_INTERPRETER_PROMPT\` and \`CODE_INTERPRETER_PYODIDE_PROMPT\` to the user messages. This directly explains why raw XML-style Python code can appear. The separately guarded web-search handler at lines ~2454-2463 only runs if **the current chat** sends \`features.web_search=true\`, persisted global web search is enabled and user is authorized. In a successful Legacy run, lines ~1269-1439 emit \`Searching the web\` and then \`Searched {{count}} sites\` (or an explicit error/no-results status). Therefore a model's printed Python text is not a substitute for an actual Web Search status.
+
+**Single isolated browser correction:** In a *new chat* with Function Calling = Legacy, go to the chat **+** menu: turn **Code Interpreter OFF**, turn **Web Search ON**; do not enable other tool categories. Submit a dated news question. Accept only a real Open WebUI Web Search status *and* clickable source URLs. If no search-status appears, the request is not activating the search handler (the per-chat flag or override/global settings are not effective). If status reports error, investigate that error only; if status shows sourced sites but no citations, investigate injection/presentation only. This is a **browser setting check**, not a reason to run another VPS installer.
+
+Official references:
+- https://docs.openwebui.com/troubleshooting/web-search/
+- https://docs.openwebui.com/features/chat-conversations/chat-features/
+- https://docs.openwebui.com/features/chat-conversations/chat-features/code-execution/python/
+- https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/utils/middleware.py
+
 ## 2026-11-29: Web Search remediation — one chat only, no redeployment
 
 **Reported real user symptom:** Open WebUI v0.13.5 production text and vision chats work, but with the Web Search chat toggle enabled the answer still says it cannot access live news. **This is not an accepted end-to-end search result.** Safari voice is separately pending and MUST NOT be changed by this action.
