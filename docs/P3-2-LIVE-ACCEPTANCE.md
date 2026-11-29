@@ -1,5 +1,31 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
 
+## 2026-11-29: Web Search remediation — one chat only, no redeployment
+
+**Reported real user symptom:** Open WebUI v0.13.5 production text and vision chats work, but with the Web Search chat toggle enabled the answer still says it cannot access live news. **This is not an accepted end-to-end search result.** Safari voice is separately pending and MUST NOT be changed by this action.
+
+**Verified official v0.13.5 source:**
+- \`backend/open_webui/utils/middleware.py\` line ~2454: when \`features.web_search\` is true and configured, its legacy-only branch explicitly calls \`chat_web_search_handler\`; Native deliberately skips forced search and leaves the decision to the model's actual \`search_web\` tool calling.
+- \`backend/open_webui/utils/tools.py\` lines ~874-882: Native injects \`search_web\` only when global web search, model Web Search capability, builtin category, per-chat feature flag and user permission all allow it.
+- Our current \`deploy/openwebui/compose.yaml\` already has \`ENABLE_WEB_SEARCH=True\`, \`WEB_SEARCH_ENGINE=duckduckgo\`, and the VPS already reported \`PILOT_DDGS_SEARCH_PASS_ITEMS_3\`. That verifies **provider capability only**, not the web search path in an authenticated chat. Open WebUI's settings are persistent database values; Compose environment does not override a user-saved conflicting global configuration.
+- Official Open WebUI troubleshooting guide explicitly identifies "Web Search Is Enabled but the Model Does Not Call search_web" and allows Legacy as a compatibility option, with limitations (no built-in Native tools).
+- Official per-chat override: [Open WebUI Tool Calling Modes](https://docs.openwebui.com/features/extensibility/plugin/tools/) → **chat input area: Model controls → Controls → Advanced Params → Function Calling → Legacy**. This is the smallest reversible scope. Do not change global Model Defaults, server environment, gateway, model provider, or old /webui path.
+
+**One-shot user acceptance:**
+1. Open a **new** browser chat with the existing working model, expand **Model controls** near the chat input, choose **Controls → Advanced Params**, and set **Function Calling = Legacy** only for that chat (no global admin change).
+2. In the chat **+** menu enable **Web Search**; ask “请联网搜索美国东部时间 2026 年 11 月 28 日特朗普的公开活动，并列出三条附实际报道链接的来源。若无可验证来源，请明确说明。”
+3. PASS only if the UI shows an actual **Web Search** status and the answer provides source URLs tied to real search results. A fluent unsourced response or "无法联网" is a FAIL. Note: Legacy can display \`No search query generated\`; if observed, the supported admin \`Settings → Interface → Web Search Query Generation\` can be disabled to send the original user query, but **do not change it until this result establishes the problem**.
+4. If Legacy succeeds, keep existing model/vision/VPS untouched; the mode is per-chat and can be returned to Native when choosing a tool-capable model. Legacy is officially a compatibility fallback, not a permanent replacement for Native agentic search.
+5. If Legacy also fails, collect only the nonsecret **Web Search** UI status or sanitized server error and diagnose the saved Open WebUI search settings or model's query-generation output; do not invent a crawler, migrate Cloudflare, or modify xiaozhi-server.
+
+Source references:
+- https://docs.openwebui.com/troubleshooting/web-search/
+- https://docs.openwebui.com/features/extensibility/plugin/tools/
+- https://docs.openwebui.com/features/chat-conversations/web-search/providers/ddgs/
+- https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/utils/middleware.py
+- https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/utils/tools.py
+
+
 ## Scope, roadmap and non-negotiable boundaries
 
 This is the **one planned P3-2 PR (20% project weight, unearned until real acceptance)**. Existing stages remain P0 20% (2 PR, completed), P1 45% (2 PR, completed), P2 15% (5 PR, completed), P3 20% (P3-1 PR #17 at 0% weight completed; P3-2 at 20% weight pending live acceptance). This PR changes only official Open WebUI declarative configuration, operator documentation and CI checks. It does not add a custom crawler, speech engine, image transform, model proxy, front end, or Cloudflare route. Existing 4B/XiaoZhi, ASR/TTS, HomeSphere, MiniProbe, Caddy, Cloudflare Access, tunnel and original WebUI are not modified.
