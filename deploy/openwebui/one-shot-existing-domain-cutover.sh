@@ -98,9 +98,10 @@ lines.insert(positions[0]+1,'''  @s3_openwebui_root {
 ''')
 Path(sys.argv[2]).write_text(''.join(lines))
 PY
-docker cp "$B/candidate.Caddyfile" "$G:/tmp/p3-2-candidate.Caddyfile" >/dev/null
-docker exec "$G" caddy validate --config /tmp/p3-2-candidate.Caddyfile --adapter caddyfile >/dev/null ||
-fail CADDY_VALIDATION_FAILED
+# Caddy official "adapt --config - --validate" supports stdin. No writes to read-only container rootfs.
+docker exec -i -w /etc/caddy "$G" caddy adapt --config - --adapter caddyfile --validate \
+  < "$B/candidate.Caddyfile" >/dev/null 2>&1 ||
+fail CADDY_STDIN_VALIDATION_FAILED
 echo PILOT_OFFICIAL_CADDY_VALIDATION_PASS
 
 ATTACHED=0
