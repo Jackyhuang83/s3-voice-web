@@ -112,12 +112,16 @@ rollback() {
   trap - EXIT
   if [ "$COMPLETE" = 0 ]; then
     if [ "$WRITTEN" = 1 ]; then
-      python3 - "$SRC" "$B/original.Caddyfile" <<'PY' || echo PILOT_HOST_ROLLBACK_FAILED >&2
+      if ! python3 - "$SRC" "$B/original.Caddyfile" <<'PY'
 import os,sys
 data=open(sys.argv[2],"rb").read()
 with open(sys.argv[1],"r+b",buffering=0) as f:
     f.seek(0);f.write(data);f.truncate();os.fsync(f.fileno())
 PY
+      then
+        restored=0
+        echo PILOT_HOST_ROLLBACK_FAILED_KEEP_NETWORK >&2
+      fi
     fi
     local restored=1
     if [ "$RELOADED" = 1 ]; then
@@ -129,7 +133,8 @@ PY
         restored=0
         for i in $(seq 1 15); do
           prev_status="$(curl -sS --max-time 5 -H "Host: $H" -o "$B/rollback-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
-          if [ "$prev_status" = "$oldroot" ]; then
+          if [ "$prev_status" = "$oldroot" ] &&
+              ! grep -Eiq 'Open WebUI|/_app/immutable/' "$B/rollback-root.html" 2>/dev/null; then
             # A preserved legacy /webui/ status is also required.
             oldcheck="$(curl -sS --max-time 5 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/" 2>/dev/null || true)"
             if [ "$oldcheck" = "$old" ]; then restored=1; break; fi
