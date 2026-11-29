@@ -103,10 +103,32 @@ jobs:
           python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
-          docker run -d --name p3-native-caddy -p 127.0.0.1:19091:8080 \
+          docker run -d --name p3-native-caddy --read-only \
+            --tmpfs /config --tmpfs /data \
+            -p 127.0.0.1:19091:8080 \
             -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy run --config /work/candidate.Caddyfile --adapter caddyfile >/dev/null
           trap 'docker rm -f p3-native-caddy >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' p3-native-caddy)" = true
+          # Official adapter accepts stdin and performs full provisioning validation,
+          # without docker cp or writes into the read-only gateway root filesystem.
+          docker exec -i -w /etc/caddy p3-native-caddy \
+            caddy adapt --config - --adapter caddyfile --validate \
+            </tmp/p3-caddy/candidate.Caddyfile >/dev/null
+          docker exec -i -w /etc/caddy p3-native-caddy \
+            caddy adapt --config - --adapter caddyfile --validate \
+            </tmp/p3-caddy/original.Caddyfile >/dev/null
+          if printf 'not-valid-caddy-file {{ bad\n' | docker exec -i -w /etc/caddy \
+              p3-native-caddy caddy adapt --config - --adapter caddyfile --validate \
+              >/dev/null 2>&1; then
+            echo P3_2_INVALID_STDIN_CONFIG_ACCEPTED
+            exit 1
+          fi
+          ! grep -Fq 'docker cp "$B/candidate.Caddyfile"' \
+            deploy/openwebui/one-shot-existing-domain-cutover.sh
+          ! grep -Fq 'docker cp "$B/original.Caddyfile"' \
+            deploy/openwebui/one-shot-existing-domain-rollback.sh
+          echo P3_2_READONLY_ROOTFS_STDIN_VALIDATION_PASS
           for i in $(seq 1 25); do
             if curl --silent --max-time 2 -H 'Host: webvoice.cncloudx.com' \
                 http://127.0.0.1:19091/webui/ | grep -Fq legacy; then break; fi
