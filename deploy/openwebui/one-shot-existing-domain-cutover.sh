@@ -15,6 +15,11 @@ N=s3-voice-ai-edge_front
 H=webvoice.cncloudx.com
 [ -d "$D" ] || fail PILOT_MISSING
 cd "$D"
+# Previous live route reload failed: refuse blind repetition before ANY writes.
+# A new candidate requires read-only log/rollback diagnosis and reviewed CI.
+if find "$D" -maxdepth 2 -type f -name new-root.html -path "$D/p3-2-rollback.*/*" -print -quit | grep -q .; then
+  fail PREVIOUS_FAILED_LIVE_CUTOVER_REQUIRES_DIAGNOSIS
+fi
 exec 9>.cutover.lock
 flock -n 9 || fail ALREADY_RUNNING
 for c in "$G" "$T" "$P"; do
