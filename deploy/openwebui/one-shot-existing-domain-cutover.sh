@@ -113,6 +113,22 @@ matches=[(i,m) for i,m in matches if m]
 if len(matches)!=1 or matches[0][0]<=site[0]:
     raise SystemExit("PILOT_BLOCKED_LEGACY_ROOT_REDIRECT_PATTERN_UNPROVEN")
 idx,m=matches[0]
+# Also prove the redirect is a direct child of THIS :8080 site (not a
+# nested /webui, OTA or unrelated host handler). Brace nesting in unknown
+# syntax is conservatively rejected rather than guessed.
+depth=1
+redir_depth=None
+site_end=None
+for j in range(site[0]+1,len(lines)):
+    if j==idx: redir_depth=depth
+    line=lines[j].split('#',1)[0]
+    depth+=line.count('{')-line.count('}')
+    if depth==0:
+        site_end=j
+        break
+    if depth<0: break
+if site_end is None or not(site[0]<idx<site_end) or redir_depth!=1:
+    raise SystemExit("PILOT_BLOCKED_LEGACY_REDIRECT_NOT_AT_SITE_ROOT")
 # Named root matcher must have exactly one effective criterion: path '/'.
 # Any complex matcher or other possible semantics is blocked, not guessed.
 if m.group('matcher').startswith('@'):
@@ -179,11 +195,11 @@ PY
         # Verify that the OLD Caddy root handler is back before detaching pilot.
         restored=0
         for i in $(seq 1 15); do
-          prev_status="$(curl -sS --max-time 5 -H "Host: $H" -o "$B/rollback-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
+          prev_status="$(curl --noproxy '*' -sS --max-time 5 -H "Host: $H" -o "$B/rollback-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
           if [ "$prev_status" = "$oldroot" ] &&
               ! grep -Eiq 'Open WebUI|/_app/immutable/' "$B/rollback-root.html" 2>/dev/null; then
             # A preserved legacy /webui/ status is also required.
-            oldcheck="$(curl -sS --max-time 5 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/" 2>/dev/null || true)"
+            oldcheck="$(curl --noproxy '*' -sS --max-time 5 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/" 2>/dev/null || true)"
             if [ "$oldcheck" = "$old" ]; then restored=1; break; fi
           fi
           sleep 1
@@ -222,12 +238,12 @@ docker exec "$G" wget -q -T 12 -O /dev/null "http://s3-voice-openwebui-pilot:808
 echo PILOT_GATEWAY_TO_UPSTREAM_HEALTH_PASS
 IP="$(docker inspect "$G" --format '{{(index .NetworkSettings.Networks "s3-voice-ai-edge_front").IPAddress}}')"
 [ -n "$IP" ] || fail GATEWAY_IP_UNKNOWN
-old="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
+old="$(curl --noproxy '*' -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
 fail OLD_WEBUI_ORIGIN_UNREACHABLE
 case "$old" in 200|301|302|303|307|308) ;; *) fail OLD_WEBUI_ORIGIN_ERROR ;; esac
 
 # Record original root before changes; do not require a particular old status.
-oldroot="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/")" ||
+oldroot="$(curl --noproxy '*' -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/")" ||
 fail ORIGINAL_ROOT_ORIGIN_UNREACHABLE
 
 # The file must be written BEFORE sending SIGUSR1; Caddy rereads its
@@ -261,7 +277,7 @@ if ! { [ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-ro
     *) fail NEW_ROOT_HTTP_OR_BODY_UNEXPECTED ;;
   esac
 fi
-newold="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
+newold="$(curl --noproxy '*' -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
 fail OLD_WEBUI_LOST
 [ "$old" = "$newold" ] || fail OLD_WEBUI_CHANGED
 for path in / /_app/immutable/ /api/v1/auths/signin /webui/; do
