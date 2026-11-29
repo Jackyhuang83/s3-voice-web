@@ -4,7 +4,7 @@ name: s3-voice-openwebui-pilot
 # Deliberately no published host ports or connections to A03/A04/Cloudflare.
 services:
   open-webui:
-    image: ghcr.io/open-webui/open-webui:v0.13.4
+    image: ghcr.io/open-webui/open-webui:v0.13.5
     restart: "no"
     init: true
     env_file:

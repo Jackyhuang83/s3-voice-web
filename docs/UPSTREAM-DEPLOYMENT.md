@@ -1,6 +1,6 @@
 # 官方 Open WebUI 运行结构
 
-直接复用 `ghcr.io/open-webui/open-webui:v0.13.4` 原版标准镜像，未分叉、未嵌入自制网页、搜索、图片处理或 Opus 声音程序。
+直接复用 `ghcr.io/open-webui/open-webui:v0.13.5` 原版标准镜像，未分叉、未嵌入自制网页、搜索、图片处理或 Opus 声音程序。
 
 - Compose：`deploy/openwebui/compose.yaml`
 - 无密钥示例：`deploy/openwebui/.env.example`；服务器真实值仅保存在被 Git 忽略的 `.env.private`，**不得上传**。

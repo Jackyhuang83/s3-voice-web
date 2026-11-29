@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fq 'image: ghcr.io/open-webui/open-webui:v0.13.4' deploy/openwebui/compose.yaml
+          grep -Fq 'image: ghcr.io/open-webui/open-webui:v0.13.5' deploy/openwebui/compose.yaml
           if grep -Eq '^    (ports:|network_mode:|privileged:)' deploy/openwebui/compose.yaml; then
             echo 'ERROR: unsafe host exposure or privilege'
             exit 1

@@ -33,3 +33,11 @@ Total 6 focused PRs. Fix CI failures within each original PR; do not create per-
 - No env files with live API keys or passwords in Git; only `.env.example` placeholders and ignored `.env.private`.
 - No Cloudflare/A03/A04/4B changes, no changes to existing live domain/routing.
 - No custom Python or JS application modules, no "compatibility proxy" or "publish script" recreated.
+
+## Mandatory upstream security re-baseline (2026-11-29, before P2-2 work)
+
+GitHub's official latest stable [Open WebUI v0.13.5](https://github.com/open-webui/open-webui/releases/tag/v0.13.5) was published 2026-11-25 and explicitly says to update promptly for security fixes. This supersedes the previously source-verified v0.13.4 pilot pin. The accepted version for any *future* production deployment must therefore become **v0.13.5**. This is **not self-development**: only the official image tag plus matching CI pin and documentation change.
+
+Current P2-2 (20% weight) scope amended **before implementing**: re-pin vendor official image, re-run actual Compose/first-admin/login/deny-signup/restart/health/DDGS CI, ensure no homemade code, and produce transparent real VPS go/no-go record. It remains 0% production acceptance until direct authorized VPS access and real model integration testing are available. No new PR count; still the second PR of P2. If latest version fails CI, STOP; do not downgrade silently to a vendor version with an explicit security-update advisory. Preserve old v0.13.4 Git merge commit solely as a reversible *Git history* anchor, not as a recommended production fallback.
+
+Official v0.13.5 `backend/open_webui/env.py` Git blob `aa4575468e83c3675feee71577e71f34992f7695` contains all three upstream SQLite tuning variables, confirming the P2-1 declarative low-RAM settings remain supported.

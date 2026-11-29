@@ -24,7 +24,7 @@ jobs:
         run: |
           cp deploy/openwebui/.env.example deploy/openwebui/.env.private
           docker compose -f deploy/openwebui/compose.yaml config --quiet
-      - name: Pull and run unmodified v0.13.4 official image
+      - name: Pull and run unmodified v0.13.5 official image
         run: |
           docker compose -f deploy/openwebui/compose.yaml pull
           docker compose -f deploy/openwebui/compose.yaml up -d --no-build

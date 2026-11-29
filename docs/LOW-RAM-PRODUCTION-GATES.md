@@ -1,10 +1,10 @@
 # 官方 Open WebUI 小内存 VPS 配置与发布门禁（2026-11-29）
 
-本仓库只有官方 Open WebUI v0.13.4 的 Docker Compose，没有自写搜索、语音、图片或发布程序。
+本仓库只有官方 Open WebUI v0.13.5 的 Docker Compose，没有自写搜索、语音、图片或发布程序。
 
 ## 已验证官方方案
 - 上游正式性能文档 https://docs.openwebui.com/troubleshooting/performance/ 针对小内存 SQLite 容器推荐 `DATABASE_POOL_SIZE=8`、`DATABASE_SQLITE_PRAGMA_CACHE_SIZE=-2000`、`DATABASE_SQLITE_PRAGMA_MMAP_SIZE=0`；这是**官方配置**，不是自研数据库或缓存系统。
-- 对应 v0.13.4 官方 `backend/open_webui/env.py`（Git SHA `b672fe0483b3946da24c43b977da905d4fb5fdf5`）明确从环境读取上述变量，记录为 pinned-source 证据。
+- 对应 v0.13.5 官方 `backend/open_webui/env.py`（Git SHA `aa4575468e83c3675feee71577e71f34992f7695`）明确从环境读取上述变量，记录为 pinned-source 证据。
 - GitHub CI 只通过 `docker compose config --format json` + `jq` 核实 Compose 输出，实际容器仍使用官方构建镜像；绝不增加私有 Python 服务。
 - 这些变量降低 SQLite 单连接缓存/映射资源，不代表整个服务只需 1 GiB，也不保证原本多容器 VPS 有足够物理内存。
 
