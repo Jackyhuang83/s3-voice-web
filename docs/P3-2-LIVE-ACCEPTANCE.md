@@ -1,4 +1,24 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29: Critical user clarification — dictation works, CALL mode fails
+
+**Real acceptance evidence:** Owner distinguished two distinct buttons at the right of the composer:
+- **LEFT: Voice Input (mic)** successfully hears speech, transcribes it to text, and allows sending; the selected model responds normally. **PASS for standalone dictation + ordinary chat**, not for hands-free call mode.
+- **RIGHT: Voice mode (call)** shows three bouncing dots / \`正在思考…\` but never completes an audible answer. **FAIL for hands-free call mode**.
+- Do **not** reclassify the working left microphone as proof that the RIGHT call mode's recorded audio, STT result, model streaming or TTS succeeded. The left button may also honor the per-user \`Web API\` STT override whereas call mode uses the server's STT pathway.
+
+**Exact official v0.13.5 source comparison:**
+- \`src/lib/components/chat/MessageInput.svelte\` ~2102–2125 mounts the upstream \`VoiceRecording\` component for the left Voice Input button and places the transcription into the input text; ~3070–3105 is the Voice Input button, whereas ~3110–3180 is the distinct right-side Voice mode button.
+- \`src/lib/components/chat/MessageInput/VoiceRecording.svelte\` ~252–296 negotiates a supported MediaRecorder MIME type \`audio/webm\` / \`audio/ogg\` / \`audio/mp4\` / \`audio/wav\`; it preserves the *actual* recorded MIME type and derives the matching upload extension.
+- \`src/lib/components/chat/MessageInput/CallOverlay.svelte\` ~343 creates \`new MediaRecorder(audioStream)\` with the browser-selected MIME, but ~309–310 unconditionally repacks chunks as \`new Blob(_audioChunks,{type:'audio/wav'})\` and ~258 creates \`recording.wav\`. **On Safari, reported MIME and actual container bytes could differ**. This is a concrete **source-code discrepancy**, a *candidate* cause, not a runtime-proven cause. Do not declare Safari media conversion is definitively broken; ffmpeg may successfully sniff true media content even when the filename says WAV.
+- The call overlay shows \`Thinking...\` as soon as it sets \`loading=true\`, **before** the STT promise resolves; failure could still be at the right-button upload, nonempty transcript, subsequent submit, or TTS. The cumulative 7 STT HTTP 200 records have no unique call correlation.
+- Upstream [#27209](https://github.com/open-webui/open-webui/issues/27209) documents a real-world distinction between working standard dictation and failing mobile call mode. Upstream iOS playback fixes [#30373](https://github.com/open-webui/open-webui/pull/30373) and call TTS recovery [#30372](https://github.com/open-webui/open-webui/pull/30372) were **merged September 2026**, i.e., prior to pinned official Open WebUI v0.13.5; **do not recommend an upgrade as if those fixes were missing**. Even these upstream issues do not prove the present fault is TTS.
+
+**GDGS follow-up constraints:**
+1. Do **not** modify the functioning left Voice Input or text, image, Web Search and gateway functions; do not redeploy/restart production, reset Whisper, change search settings, install browser-specific custom ASR/TTS or copy hardware xiaozhi components into this repo.
+2. Prioritize a mature **official upstream implementation** / fixed release or existing upstream components. \`VoiceRecording.svelte\` provides the mature MIME-preserving code, but fixing \`CallOverlay.svelte\` would modify upstream source and require a controlled official-image strategy; it is **not** a trivial Compose config flag. Check for a released upstream fix before proposing any source-level patch.
+3. Before selecting a fix, verify via the affected call's existing chat history or a nonsecret per-call status whether **the right call actually produced a transcription and text response**. Left mic success and 12h HTTP counters are not substitutable.
+4. Deliver a rollback-safe, narrowly scoped fix only after upstream proof and CI; **one final iPhone call acceptance**. No claim of completed voice functionality until real audible back-and-forth passes.
+
 ## 2026-11-29: real VPS voice-stage logs narrow problem; DO NOT reset STT/TTS
 
 Owner's production-safe read-only output:
