@@ -51,7 +51,7 @@ PY
 
 # Caddy official logger distinguishes SIGUSR1 success/ignored/failure.
 # No raw Caddy logs, headers, cookies, URLs, or secrets are output.
-docker logs --tail 800 "$G" 2>&1 | python3 -c '
+(docker logs --tail 800 "$G" 2>&1 || true) | python3 -c '
 import sys
 events=[]
 for line in sys.stdin:
