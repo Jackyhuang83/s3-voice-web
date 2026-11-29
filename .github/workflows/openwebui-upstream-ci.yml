@@ -23,6 +23,13 @@ jobs:
         run: cp deploy/openwebui/.env.example deploy/openwebui/.env.private
       - name: Docker Compose official validation
         run: docker compose -f deploy/openwebui/compose.yaml config --quiet
+      - name: Official low-spec SQLite configuration is wired into vanilla container
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml config --format json | jq -e '
+            .services["open-webui"].environment.DATABASE_POOL_SIZE == "8"
+            and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_CACHE_SIZE == "-2000"
+            and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_MMAP_SIZE == "0"
+          '
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
           set -eu
