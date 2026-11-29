@@ -1,4 +1,20 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29: existing-call artifacts — five Safari MP4-in-WAV all yielded NONEMPTY Whisper text
+
+**Real VPS forensic output after user observed RIGHT call had no persisted chat transcript:**
+- 2-hour window: **0 existing audio files**, so no call in the latest two hours can be individually correlated.
+- 12-hour window: **7 audio inputs** — five files named `.wav`, two `.webm`.
+- **All seven have a nonempty corresponding Whisper transcript JSON (7/7)**.
+- All five `.wav` files contain **MP4 ftyp bytes rather than RIFF/WAVE**, matching the exact official `CallOverlay.svelte` code that unconditionally wraps MediaRecorder bytes as `audio/wav`. **All five of those have NONEMPTY recognized text (5/5)**. Consequently *do not claim the MIME mismatch caused Whisper failure*; it is a real packaging defect/risk but this model processed those examples successfully.
+- Prior 12-hour HTTP STT responses (seven HTTP 200) are consistent with the artifacts, but they are **aggregated and not uniquely bound to the owner's last call**.
+- Owner confirmed the right call produced no visible user/assistant chat message; left microphone dictation and manual send both work.
+
+**Current leading hypothesis:** Standard Call **client post-transcription path** (`CallOverlay.svelte` nonempty `res.text` → `submitPrompt` → `Chat.svelte submitHandler` and chat persistence) may be blocked or failing, or the most recent failed call never reached STT (2h cache lacks matching artifact). Browser TTS is downstream and must not be tuned until text messages exist. Inspect official `Chat.svelte` gates for selected model, deferred confirmation, folder routing and queued requests; none are proven causal by existing logs.
+
+**Mature solutions check:** Official main and official v0.13.5 are byte-identical for `CallOverlay.svelte`, still using the same `recording.wav` / `audio/wav` wrapper and `submitPrompt(res.text,{_raw:true})` path; there is no confirmed upstream released fix for this exact issue. Upstream #33557 / PR #33558 had a separate new-chat Voice-tab-loss defect on the **dev** branch and was fixed 2026-11-02; do not confuse it with today's failure or blindly upgrade production.
+
+**GDGS:** Keep official image unmodified, preserve working chat, voice input, image, search and public routing; no new manual tests, restarts or fork of Open WebUI based on these observations alone. Standard call remains FAIL. An optional mature official usability fallback is left-side dictation with `Instant Auto-Send After Voice Transcription` and independent response auto-playback; this is **not** continuous hands-free voice and must never be represented as completed call-mode acceptance. Next substantive step is a privacy-safe, uniquely-correlated transcript vs saved-chat audit *only if required/authorized*, or an upstream supported call-path fix when available.
+
 ## 2026-11-29 late: owner confirms RIGHT call leaves no message in chat
 
 **Confirmed firsthand:** RIGHT continuous call showed three bouncing dots and "Thinking...", but after closing the call the chat contained **NO user transcript and NO model reply**. LEFT voice dictation succeeds: it transcribes, inserts text, manual send gets normal model answer. Do not ask for this evidence again.
