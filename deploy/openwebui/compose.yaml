@@ -13,7 +13,7 @@ services:
     environment:
       ENABLE_OLLAMA_API: "False"
       ENABLE_OPENAI_API: "True"
-      OPENAI_API_BASE_URL: "https://ai.vpsnat.com/v1"
+      OPENAI_API_BASE_URL: "https://opt.vpsnat.com/v1"
       ENABLE_OPENAI_API_PASSTHROUGH: "False"
       WEBUI_AUTH: "True"
       ENABLE_SIGNUP: "False"
