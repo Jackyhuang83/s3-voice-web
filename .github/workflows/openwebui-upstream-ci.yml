@@ -81,6 +81,9 @@ jobs:
           bash -n deploy/openwebui/one-shot-existing-domain-rollback.sh
           mkdir -p /tmp/p3-caddy
           cat >/tmp/p3-caddy/original.Caddyfile <<'CADDY'
+          {
+            admin off
+          }
           :8080 {
             handle_path /webui/* {
               respond "legacy" 200
@@ -115,6 +118,29 @@ jobs:
             -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/)" = 502
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
             -H 'Host: voice.cncloudx.com' http://127.0.0.1:19091/)" = 200
+          # Prove Caddy 2.11.7 can perform admin-off config-file reload with
+          # the OFFICIAL SIGUSR1 path (no 127.0.0.1:2019 admin API).
+          cp /tmp/p3-caddy/candidate.Caddyfile /tmp/p3-caddy/candidate.saved
+          cp /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
+          docker kill --signal=SIGUSR1 p3-native-caddy >/dev/null
+          recovered=0
+          for i in $(seq 1 15); do
+            if [ "$(curl -sS --max-time 3 -o /tmp/p3-caddy/response -w '%{http_code}'               -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 200 ] &&
+              grep -Fq 'legacy root' /tmp/p3-caddy/response; then recovered=1; break; fi
+            sleep 1
+          done
+          [ "$recovered" = 1 ]
+          cp /tmp/p3-caddy/candidate.saved /tmp/p3-caddy/candidate.Caddyfile
+          docker kill --signal=SIGUSR1 p3-native-caddy >/dev/null
+          restored=0
+          for i in $(seq 1 15); do
+            if [ "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}'               -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 502 ]; then
+              restored=1; break
+            fi
+            sleep 1
+          done
+          [ "$restored" = 1 ]
+          echo P3_2_CADDY_ADMIN_OFF_SIGUSR1_RELOAD_ROLLBACK_CI_PASS
           docker rm -f p3-native-caddy >/dev/null
           trap - EXIT
           grep -Fq 'host webvoice.cncloudx.com' /tmp/p3-caddy/candidate.Caddyfile
