@@ -148,6 +148,55 @@ Cloudflare official published-application documentation permits adding a *separa
 
 The new pilot currently binds **host loopback** `127.0.0.1:18081` and its Docker project is isolated (`s3-voice-openwebui-pilot_pilot`). **Crucial Docker boundary**: if `s3-voice-ai-tunnel` is a Docker container (previous logs show that it is), its `localhost` refers to the tunnel container, NOT host `127.0.0.1`; Cloudflare Service URL `http://localhost:18081` is therefore NOT justified. Likewise the pilot's `open-webui` container name is not automatically reachable from the existing Tunnel's Docker network. First confirm the two containers' actual Docker network names and the specific tunnel connectivity **read-only**. Only then define an isolated network-only bridge/sidecar route using supported Docker networks and unmodified official Open WebUI, with no changes to existing gateway/tunnel/4B containers. Never attach an unprotected external host port or replace the old production route.
 
+## Docker network inspection — real VPS user evidence (2026-11-29)
+
+Exact `docker inspect` output:
+
+| Container | NetworkMode | Attached Docker networks |
+| --- | --- | --- |
+| `s3-voice-ai-tunnel` | `s3-voice-ai-edge_front` | `s3-voice-ai-edge_front` |
+| `s3-voice-webui-gateway` | `s3-voice-ai_default` | `s3-voice-ai-edge_front`, `s3-voice-ai_default` |
+| `s3-voice-openwebui-pilot-open-webui-1` | `s3-voice-openwebui-pilot_pilot` | `s3-voice-openwebui-pilot_pilot` |
+
+Docker native `network connect --alias` is sufficient to make the pilot reachable through the already existing Tunnel network, with no new proxy process, no public host port, and no modification/restart of tunnel, old WebUI Gateway or 4B container. Give the pilot a distinct alias `s3-voice-openwebui-pilot`. The **origin Service URL** for a new *separate* Cloudflare published application route can then be `http://s3-voice-openwebui-pilot:8080`, NOT `http://localhost:18081`.
+
+### Pilot-only, reversible network preparation
+
+Only after checking the pilot and Tunnel are both running, Docker network `s3-voice-ai-edge_front` exists, alias is not already assigned, and the original pilot network is present:
+
+```bash
+set -Eeuo pipefail
+PILOT=s3-voice-openwebui-pilot-open-webui-1
+TUNNEL=s3-voice-ai-tunnel
+EDGE=s3-voice-ai-edge_front
+ALIAS=s3-voice-openwebui-pilot
+[ "$(docker inspect -f '{{.State.Running}}' "$PILOT")" = true ]
+[ "$(docker inspect -f '{{.State.Running}}' "$TUNNEL")" = true ]
+docker network inspect "$EDGE" >/dev/null
+docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d'
+docker inspect "$TUNNEL" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-ai-edge_front" in d'
+if docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if "s3-voice-ai-edge_front" in d else 1)'; then
+  echo PILOT_ALREADY_EDGE_ATTACHED
+else
+  # Negative gateway priority prevents the added edge network from replacing the pilot's outgoing default route.
+  docker network connect --gw-priority=-1 --alias "$ALIAS" "$EDGE" "$PILOT"
+fi
+docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d; assert "s3-voice-ai-edge_front" in d; assert "s3-voice-openwebui-pilot" in (d["s3-voice-ai-edge_front"].get("Aliases") or [])'
+curl -fsS --max-time 15 http://127.0.0.1:18081/health >/dev/null
+echo PILOT_EDGE_NETWORK_ALIAS_READY_PASS
+echo PILOT_TUNNEL_GATEWAY_AND_4B_NOT_RESTARTED
+```
+
+If the Docker CLI/daemon reports `unknown flag: --gw-priority`, **stop** and inspect the installed Docker version; do not blindly rerun with changed gateway behavior. Do not change tunnel networks. This manual connection to the pilot is ephemeral relative to later `docker compose up --force-recreate`; before any restart/recreation, move network attachment to a declarative external-network Compose override and verify it in CI, preserving the existing pilot network. Until such an override is deployed, do not re-create the pilot container.
+
+To undo **the newly added pilot-only network membership**, if staging is unused or the hostname has already been removed from Tunnel:
+
+```bash
+docker network disconnect s3-voice-ai-edge_front s3-voice-openwebui-pilot-open-webui-1
+```
+
+Cloudflare safety sequence: (1) confirm `webvoice-pilot.cncloudx.com` is unused; (2) create an **Access Self-hosted application for that exact hostname with Allow Emails = owner email**, session 24h, One-time PIN login, no bypass; (3) on existing remotely managed `s3-voice-ai` tunnel add a **new hostname** published application route `webvoice-pilot.cncloudx.com` → `http://s3-voice-openwebui-pilot:8080`, ensuring **Protect with Access** is enabled if offered; (4) confirm access denied when anonymous and allowed with owner's OTP, then Safari/voice/current-news citations. If the tunnel is locally managed, stop rather than assuming dashboard route edits apply.
+
 Staging gates: Access deny when unauthenticated; valid owner OTP; independent Open WebUI admin login; sourced current-news chat through official DDGS; iPhone Safari mic/speech playback under HTTPS; current old `webvoice.cncloudx.com/webui/` and 4B `voice.cncloudx.com` remain reachable. A staged route creation is a Cloudflare configuration change; it is **NOT** authorized or executed by this GitHub-only PR. Retain one-click reversible route restoration plan before any final production cutover. See [Cloudflare Tunnel routes](https://developers.cloudflare.com/cloudflare-one/networks/routes/add-routes/) and [Access self-hosted apps](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
 
 **Acceptance status:** P0 100%, P1 100%, P2 100%, P3 not complete (P3-2 20% remains unearned until real HTTPS+voice+Cloudflare cutover). Overall 80%. Official CI checks passed on the earlier PR #18 head; recheck on this updated commit before any merge. Source/CI success never counts as live Safari/Cloudflare verification.
