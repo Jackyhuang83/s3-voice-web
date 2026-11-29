@@ -162,7 +162,7 @@ Docker native `network connect --alias` is sufficient to make the pilot reachabl
 
 ### Pilot-only, reversible network preparation
 
-Only after checking the pilot and Tunnel are both running, Docker network `s3-voice-ai-edge_front` exists, alias is not already assigned, and the original pilot network is present:
+Only after checking the pilot and Tunnel are both running, Docker network `s3-voice-ai-edge_front` exists, and the original pilot network is present (an existing connection without the expected alias will fail safely rather than be modified):
 
 ```bash
 set -Eeuo pipefail
@@ -172,6 +172,8 @@ EDGE=s3-voice-ai-edge_front
 ALIAS=s3-voice-openwebui-pilot
 [ "$(docker inspect -f '{{.State.Running}}' "$PILOT")" = true ]
 [ "$(docker inspect -f '{{.State.Running}}' "$TUNNEL")" = true ]
+[ "$(docker inspect -f '{{.State.Running}}' s3-voice-webui-gateway)" = true ]
+BEFORE="$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$TUNNEL" s3-voice-webui-gateway)"
 docker network inspect "$EDGE" >/dev/null
 docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d'
 docker inspect "$TUNNEL" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-ai-edge_front" in d'
@@ -183,8 +185,11 @@ else
 fi
 docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d; assert "s3-voice-ai-edge_front" in d; assert "s3-voice-openwebui-pilot" in (d["s3-voice-ai-edge_front"].get("Aliases") or [])'
 curl -fsS --max-time 15 http://127.0.0.1:18081/health >/dev/null
+AFTER="$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$TUNNEL" s3-voice-webui-gateway)"
+[ "$BEFORE" = "$AFTER" ] || { echo PILOT_STABLE_CONTAINER_CHANGED; exit 1; }
 echo PILOT_EDGE_NETWORK_ALIAS_READY_PASS
-echo PILOT_TUNNEL_GATEWAY_AND_4B_NOT_RESTARTED
+echo PILOT_EXISTING_TUNNEL_GATEWAY_PRESERVED_PASS
+echo PILOT_4B_NOT_MODIFIED
 ```
 
 If the Docker CLI/daemon reports `unknown flag: --gw-priority`, **stop** and inspect the installed Docker version; do not blindly rerun with changed gateway behavior. Do not change tunnel networks. This manual connection to the pilot is ephemeral relative to later `docker compose up --force-recreate`; before any restart/recreation, move network attachment to a declarative external-network Compose override and verify it in CI, preserving the existing pilot network. Until such an override is deployed, do not re-create the pilot container.
