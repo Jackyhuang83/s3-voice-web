@@ -1,0 +1,50 @@
+name: Open WebUI real upstream container smoke
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/openwebui/**'
+      - '.github/workflows/openwebui-live-upstream-ci.yml'
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'deploy/openwebui/**'
+      - '.github/workflows/openwebui-live-upstream-ci.yml'
+
+jobs:
+  official-image-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create non-secret CI-only test environment
+        run: |
+          cp deploy/openwebui/.env.example deploy/openwebui/.env.private
+          docker compose -f deploy/openwebui/compose.yaml config --quiet
+      - name: Pull and run unmodified v0.13.4 official image
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml pull
+          docker compose -f deploy/openwebui/compose.yaml up -d --no-build
+      - name: Wait for upstream Open WebUI to serve its own health endpoint
+        run: |
+          set -eu
+          for attempt in $(seq 1 90); do
+            if docker compose -f deploy/openwebui/compose.yaml exec -T open-webui                python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4).status == 200" >/dev/null 2>&1; then
+              echo OFFICIAL_OPENWEBUI_HEALTH_PASS
+              exit 0
+            fi
+            sleep 5
+          done
+          echo OFFICIAL_OPENWEBUI_HEALTH_FAILED
+          exit 1
+      - name: Verify native DDGS is in upstream standard image
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml exec -T open-webui             python3 -c "import importlib.util; assert importlib.util.find_spec('ddgs') is not None"
+          echo UPSTREAM_DDGS_PRESENT_PASS
+      - name: Shutdown isolated CI container and drop ephemeral data
+        if: always()
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml down -v --remove-orphans || true
