@@ -85,7 +85,7 @@ jobs:
               respond "legacy" 200
             }
             handle {
-              redir /webui/
+              respond "legacy root" 200
             }
           }
           CADDY
