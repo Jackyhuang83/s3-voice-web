@@ -1,6 +1,6 @@
 # First-start admin and upstream-only production configuration
 
-The only deployment implementation is official `ghcr.io/open-webui/open-webui:v0.13.4`. No custom voice/search/image functions or bridge are permitted.
+The only deployment implementation is official `ghcr.io/open-webui/open-webui:v0.13.5`. No custom voice/search/image functions or bridge are permitted.
 
 ## What the official server actually does
 
