@@ -1,4 +1,16 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29: owner formally accepts Web Search functionality
+
+**Decision:** owner explicitly confirmed “那目前就算搜索功能验证完了” after a real browser chat returned **8 cited search sources** under the working Open WebUI DDGS Auto setup. **Web Search feature acceptance: PASS**. No more search feature debugging, engine migration, crawler development or repeated VPS probes for this issue.
+
+**Accepted evidence and bounded meaning:**
+- Authenticated production Open WebUI chat: search execution succeeded, 8 referenced sources appeared, and no backend search error appeared on that run.
+- Current working configuration: search provider DDGS (DuckDuckGo), backend Auto, chat Function Calling Legacy, Web Search enabled; Code Interpreter disabled in the isolated chat.
+- The request for a specific date's news had insufficient supporting sources; this is a **factual evidence limitation**, not a failing search feature. Do not claim any particular event happened without primary-source verification.
+- The saved database settings were not independently read after the change and this does not prove all engines or searches will always succeed.
+- **Safari continuous voice remains OUTSTANDING and separate**. Text chat, vision and existing gateways are already working; no source-code or production changes are authorized or needed by Web Search acceptance alone.
+- The P3-2 PR remains Draft until other outstanding gates are evaluated; this accepted subfeature must not automatically mark the whole PR complete.
+
 
 ## 2026-11-29: first successful cited web-search chat (observed by owner)
 
