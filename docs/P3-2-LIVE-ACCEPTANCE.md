@@ -140,6 +140,28 @@ PY
 3. **iPhone Safari audio**: On existing Access-protected HTTPS hostname, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
 4. **Security + cutover**: Preserve existing Cloudflare Access, Tunnel and owner-only auth with **no new Cloudflare setup**. Prove existing hostname root access protection, archive existing gateway route, and preserve old `/webui/` URL; only then consider reversible VPS gateway root route switch with explicit pre/post checks and rollback. Check Docker container IDs and resource health. Do not publish a port or weaken Access.
 
+## P3-2 follow-up: confirmed rollback, official Caddy redirect precedence regression
+
+Actual owner VPS read-only result:
+```text
+P3_DIAG_HOST_CADDYFILE_RESTORED_ORIGINAL_PASS
+P3_DIAG_FAILED_ROOT_BODY_CLASS_EMPTY
+P3_DIAG_ROLLBACK_SNAPSHOT_PRESENT_PASS
+P3_DIAG_CADDY_SIGNAL_EVENTS_STARTED_SUCCESS_STARTED_SUCCESS_STARTED_SUCCESS_STARTED_SUCCESS_STARTED_SUCCESS_STARTED_SUCCESS
+P3_DIAG_PILOT_EDGE_DETACHED
+P3_DIAG_PILOT_PRIVATE_NETWORK_PASS
+P3_DIAG_GATEWAY_ROOT_HTTP_302
+P3_DIAG_GATEWAY_LEGACY_WEBUI_HTTP_200
+P3_DIAG_PILOT_LOCAL_HEALTH_HTTP_200
+P3_DIAG_READ_ONLY_NO_CLOUDFLARE_OR_DOCKER_CHANGES_PASS
+```
+
+**Evidence and limits:** Original Caddyfile bytes were restored, pilot networking reverted and legacy path returns HTTP 200. Official Caddy logs explicitly report SIGUSR1 reload success (including the restoration), so enabling admin API or trying to fix signal delivery is unwarranted. The old root is HTTP 302, matching the previously established intention to redirect `/` to `/webui/`. However the failed response file was empty and the prior script did not record its HTTP code: it does **NOT** prove what status was returned during failed cutover.
+
+**Concrete uncovered CI gap:** The previous isolated Caddy CI fixture had a catch-all `respond "legacy root"`, not the real site's root redirect. Vendor Caddy directives execute according to Caddyfile sorting; `redir` has earlier precedence than `handle`, regardless of the order of source lines. Adding a new named-match `handle @s3_openwebui_root` therefore **may not override the old root redirect**. A second CI fixture now includes `@legacy_root path /` + `redir @legacy_root /webui/ 302`; `caddy adapt` confirms this root redirect appears before the added new-pilot proxy in the resulting JSON. This is a reproducible **probable root cause**, not confirmation the VPS uses precisely that redirect syntax. Official references: https://caddyserver.com/docs/caddyfile/directives , https://caddyserver.com/docs/caddyfile/directives/redir .
+
+**Safer next gate:** A one-time *read-only* `deploy/openwebui/read-only-caddy-route-priority.sh` compares the exact persisted original and failed candidate via the existing vendor Caddy adapter in the running gateway. It reports only whether a legacy redirect and new upstream are present and their relative order; no Caddyfile text/secret is printed and no proxy, Docker or Cloudflare changes occur. Do not invent a production route fix until this actual-source check. The prior cutover script has a fail-closed prior-failure barrier. P3 still unearned; overall stays 80%.
+
 ## 2026-11-29: third cutover blocked — route did not prove healthy
 
 Real VPS returned `PILOT_EXISTING_ACCESS_ROOT_PASS`, `PILOT_OFFICIAL_CADDY_SIGUSR1_PREFLIGHT_PASS`, `PILOT_OFFICIAL_CADDY_VALIDATION_PASS`, followed by `PILOT_BLOCKED_SIGNAL_RELOAD_IGNORED_OR_NEW_ROOT_UNHEALTHY` and `PILOT_CUTOVER_NOT_ACCEPTED_ROLLBACK_ATTEMPTED`. Do **not** infer that the site was switched, nor that restoration is verified: a failed shell run can attempt rollback without confirming the public browser state. No evidence of broken model inference or Cloudflare Access exists.
