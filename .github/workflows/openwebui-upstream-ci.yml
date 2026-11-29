@@ -145,9 +145,17 @@ jobs:
             /tmp/p3-caddy/direct-candidate.Caddyfile
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy validate --config /work/direct-candidate.Caddyfile --adapter caddyfile
-          sed -E 's/^([[:space:]]*)redir \/ \/webui\/ 302/\1redir @complex /webui\/ 302/' \
-            /tmp/p3-caddy/direct-redirect.Caddyfile \
-            >/tmp/p3-caddy/unknown-redirect.Caddyfile
+          python3 - <<'PY'
+          from pathlib import Path
+          f=Path('/tmp/p3-caddy/direct-redirect.Caddyfile').read_text()
+          old='            redir / /webui/ 302'
+          if old not in f:
+              # Fixture uses the actual two-space indentation.
+              old='  redir / /webui/ 302'
+          assert f.count(old)==1
+          Path('/tmp/p3-caddy/unknown-redirect.Caddyfile').write_text(
+              f.replace(old,old.replace('redir / /webui/', 'redir @complex /webui/')))
+          PY
           if python3 /tmp/p3-caddy/make.py \
                /tmp/p3-caddy/unknown-redirect.Caddyfile \
                /tmp/p3-caddy/should-not-exist.Caddyfile; then
