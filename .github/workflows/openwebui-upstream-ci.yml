@@ -81,6 +81,23 @@ jobs:
           for p in forbidden: assert not re.search(p,s,re.I),p
           print("P3_2_WEB_SEARCH_READ_ONLY_DIAG_STATIC_PASS")
           PY
+      - name: Validate read-only browser voice diagnosis without probing production
+        run: |
+          bash -n deploy/openwebui/read-only-voice-stage-diagnostic.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast, re
+          data=Path('deploy/openwebui/read-only-voice-stage-diagnostic.sh').read_text()
+          blocks=re.findall(r"<<'PY'\n(.*?)\nPY",data,re.S)
+          assert len(blocks)==2, len(blocks)
+          for item in blocks: ast.parse(item)
+          for item in ("mode=ro", "PRAGMA query_only=ON", "audio.stt.engine",
+                       "audio.tts.engine", "docker','logs", "VOICE_DIAG_COMPLETE_READ_ONLY_PASS"):
+              assert item in data, item
+          assert not re.search(r'\bdocker\s+(?:restart|stop|kill|rm|run)\b',data)
+          assert not re.search(r'\b(?:UPDATE|INSERT|DELETE)\s+config\b',data,re.I)
+          print("P3_2_VOICE_STAGE_READ_ONLY_DIAG_SYNTAX_PASS")
+          PY
       - name: P3-2 official live probe is syntax-valid but never executed on CI
         run: |
           python3 - <<'PY'
