@@ -78,6 +78,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash -n deploy/openwebui/one-shot-existing-domain-cutover.sh
+          bash -n deploy/openwebui/one-shot-existing-domain-rollback.sh
           mkdir -p /tmp/p3-caddy
           cat >/tmp/p3-caddy/original.Caddyfile <<'CADDY'
           :8080 {
