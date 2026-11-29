@@ -79,6 +79,13 @@ jobs:
           set -Eeuo pipefail
           bash -n deploy/openwebui/one-shot-existing-domain-cutover.sh
           bash -n deploy/openwebui/one-shot-existing-domain-rollback.sh
+          bash -n deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          # The diagnostic can only inspect; NEVER signal/restart/change Docker networks.
+          ! grep -Eq '^[[:space:]]*(docker (kill|restart|stop|rm|cp|network (connect|disconnect))|caddy reload|docker compose|systemctl)' \
+            deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          grep -Fq 'P3_DIAG_READ_ONLY_NO_CLOUDFLARE_OR_DOCKER_CHANGES_PASS' \
+            deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          echo P3_2_READONLY_FAILURE_DIAGNOSTIC_SYNTAX_PASS
           mkdir -p /tmp/p3-caddy
           cat >/tmp/p3-caddy/original.Caddyfile <<'CADDY'
           {
