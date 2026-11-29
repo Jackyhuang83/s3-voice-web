@@ -35,6 +35,7 @@ jobs:
       - name: Confirm pilot overlay binds only localhost and limits memory
         run: |
           grep -Fx "    mem_limit: 2g" deploy/openwebui/compose.pilot.yaml
+          grep -Fx "    memswap_limit: 2500m" deploy/openwebui/compose.pilot.yaml
           docker compose -f deploy/openwebui/compose.yaml -f deploy/openwebui/compose.pilot.yaml config --format json | jq -e '
             .services["open-webui"].image == "ghcr.io/open-webui/open-webui:v0.13.5"
             and (.services["open-webui"].ports | length) == 1
@@ -51,7 +52,11 @@ jobs:
           awk '/^\x60\x60\x60bash$/ && !seen { seen=1; next } seen && /^\x60\x60\x60$/ { exit } seen { print }' docs/ONE-LOGIN-VPS-PILOT.md > /tmp/s3-voice-pilot-syntax.sh
           test -s /tmp/s3-voice-pilot-syntax.sh
           bash -n /tmp/s3-voice-pilot-syntax.sh
-          grep -Fq 'commit=b2743c264ddb5a13048dceb06d5efc18c6a04b94' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'commit=ddebfe1b8d809f0ee6ed8c4a7d09e434cb3fce67' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'PILOT_BOUNDED_SWAP_ASSIST_RESOURCE_GATE_PASS' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'POST_START_SWAP_USAGE_INCREASE_ABOVE_256_MIB' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'PILOT_NEW_CONTAINER_STOPPED_ON_FAILED_GATE' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'memswap_limit: 2500m' deploy/openwebui/compose.pilot.yaml
           echo OFFICIAL_PILOT_OPERATOR_COMMAND_SYNTAX_PASS
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
