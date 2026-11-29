@@ -15,11 +15,9 @@ N=s3-voice-ai-edge_front
 H=webvoice.cncloudx.com
 [ -d "$D" ] || fail PILOT_MISSING
 cd "$D"
-# Previous live route reload failed: refuse blind repetition before ANY writes.
-# A new candidate requires read-only log/rollback diagnosis and reviewed CI.
-if find "$D" -maxdepth 2 -type f -name new-root.html -path "$D/p3-2-rollback.*/*" -print -quit | grep -q .; then
-  fail PREVIOUS_FAILED_LIVE_CUTOVER_REQUIRES_DIAGNOSIS
-fi
+# Previous route failure was diagnosed: Caddy's original 'redir' sorted
+# before the new 'handle'. This corrective release must prove exact old
+# Caddyfile restoration before any new attempt. Unknown source = hard stop.
 exec 9>.cutover.lock
 flock -n 9 || fail ALREADY_RUNNING
 for c in "$G" "$T" "$P"; do
@@ -51,6 +49,19 @@ echo PILOT_EXISTING_ACCESS_ROOT_PASS
 SRC="$(docker inspect "$G" --format '{{json .Mounts}}' |
 python3 -c 'import json,sys; x=[m["Source"] for m in json.load(sys.stdin) if m.get("Type")=="bind" and m.get("Destination")=="/etc/caddy/Caddyfile"]; assert len(x)==1; print(x[0])')" || fail CADDY_BIND_MOUNT_UNKNOWN
 [ -f "$SRC" ] && [ ! -L "$SRC" ] || fail CADDY_SOURCE_UNSAFE
+# Check that the existing production Caddyfile still exactly matches the
+# previously verified rollback snapshot before allowing a corrective update.
+python3 - "$D" "$SRC" <<'PY' || fail PREVIOUS_ROLLBACK_SOURCE_MISMATCH
+from pathlib import Path
+import sys
+root,source=map(Path,sys.argv[1:])
+snapshots=sorted((p for p in root.glob('p3-2-rollback.*')
+    if (p/'original.Caddyfile').is_file() and (p/'candidate.Caddyfile').is_file()),
+    key=lambda p:p.stat().st_mtime,reverse=True)
+assert snapshots, 'no prior rollback snapshot'
+assert source.read_bytes()==(snapshots[0]/'original.Caddyfile').read_bytes(), 'prior source drift'
+PY
+echo PILOT_PREVIOUS_ROLLBACK_SOURCE_VERIFIED_PASS
 docker exec "$G" caddy version >/dev/null || fail NOT_CADDY
 B="$(mktemp -d "$D/p3-2-rollback.XXXXXXXX")"
 chmod 700 "$B"
@@ -88,11 +99,40 @@ import re,sys
 from pathlib import Path
 original=Path(sys.argv[1]).read_text()
 lines=original.splitlines(keepends=True)
-positions=[i for i,s in enumerate(lines) if re.fullmatch(
-    r'\s*(?:http://)?(?::8080|0\.0\.0\.0:8080)\s*\{\s*(?:#.*)?\n?',s)]
-if len(positions)!=1 or '@s3_openwebui_root' in original:
-    raise SystemExit("PILOT_BLOCKED_CADDY_SITE_NOT_RECOGNIZED")
-lines.insert(positions[0]+1,'''  @s3_openwebui_root {
+site=[i for i,line in enumerate(lines) if re.fullmatch(
+    r'\s*(?:http://)?(?::8080|0\.0\.0\.0:8080)\s*\{\s*(?:#.*)?\n?',line)]
+if len(site)!=1 or '@s3_openwebui_root' in original or '@s3_legacy_root_except_webvoice' in original:
+    raise SystemExit("PILOT_BLOCKED_UNRECOGNIZED_OR_ALREADY_PATCHED_SITE")
+# Strict surgical mapping of the already-observed original root redirect. Do
+# NOT alter any redirects, route blocks, or 4B paths outside this exact case.
+pattern=re.compile(
+    r'^(?P<indent>[ \t]+)redir[ \t]+(?P<matcher>@[A-Za-z][A-Za-z0-9_-]*|/)[ \t]+'
+    r'(?P<dest>/webui/?)(?:[ \t]+(?P<status>302|temporary))?[ \t]*(?:#.*)?$')
+matches=[(i,pattern.match(line.rstrip('\r\n'))) for i,line in enumerate(lines)]
+matches=[(i,m) for i,m in matches if m]
+if len(matches)!=1 or matches[0][0]<=site[0]:
+    raise SystemExit("PILOT_BLOCKED_LEGACY_ROOT_REDIRECT_PATTERN_UNPROVEN")
+idx,m=matches[0]
+# Named root matcher must have exactly one effective criterion: path '/'.
+# Any complex matcher or other possible semantics is blocked, not guessed.
+if m.group('matcher').startswith('@'):
+    name=re.escape(m.group('matcher'))
+    single=re.findall(r'(?m)^[ \t]*'+name+r'[ \t]+path[ \t]+/[ \t]*(?:#.*)?$',original)
+    block=re.findall(r'(?m)^[ \t]*'+name+r'[ \t]*\{[ \t]*\n[ \t]*path[ \t]+/[ \t]*\n[ \t]*\}[ \t]*$',original)
+    if len(single)+len(block)!=1:
+        raise SystemExit("PILOT_BLOCKED_COMPLEX_LEGACY_REDIRECT_MATCHER")
+# Replace only THIS redirect's matcher with one preserving the exact '/' path
+# and applying an additional 'not host webvoice.cncloudx.com' restriction.
+# Other hostnames still get the prior redirect; /webui/* is untouched.
+indent=m.group('indent')
+lines[idx]=(indent+'redir @s3_legacy_root_except_webvoice '+
+            m.group('dest')+' '+(m.group('status') or '302')+'\n')
+insertion='''  @s3_legacy_root_except_webvoice {
+    path /
+    not host webvoice.cncloudx.com
+  }
+
+  @s3_openwebui_root {
     host webvoice.cncloudx.com
     not path /webui /webui/*
   }
@@ -100,10 +140,10 @@ lines.insert(positions[0]+1,'''  @s3_openwebui_root {
     reverse_proxy s3-voice-openwebui-pilot:8080
   }
 
-''')
+'''
+lines.insert(site[0]+1,insertion)
 Path(sys.argv[2]).write_text(''.join(lines))
-PY
-# Caddy official "adapt --config - --validate" supports stdin. No writes to read-only container rootfs.
+PY# Caddy official "adapt --config - --validate" supports stdin. No writes to read-only container rootfs.
 docker exec -i -w /etc/caddy "$G" caddy adapt --config - --adapter caddyfile --validate \
   < "$B/candidate.Caddyfile" >/dev/null 2>&1 ||
 fail CADDY_STDIN_VALIDATION_FAILED
@@ -174,6 +214,11 @@ fi
 docker inspect "$P" --format '{{json .NetworkSettings.Networks}}' |
   python3 -c 'import json,sys;d=json.load(sys.stdin);assert "s3-voice-openwebui-pilot_pilot" in d and "s3-voice-ai-edge_front" in d' ||
   fail PILOT_ORIGINAL_NETWORK_LOST
+# Probe the actual upstream from INSIDE the existing gateway's network before
+# touching the live Caddyfile; host 127.0.0.1 health alone is not sufficient.
+docker exec "$G" wget -q -T 12 -O /dev/null "http://s3-voice-openwebui-pilot:8080/health" ||
+  fail PILOT_NOT_REACHABLE_FROM_EXISTING_GATEWAY
+echo PILOT_GATEWAY_TO_UPSTREAM_HEALTH_PASS
 IP="$(docker inspect "$G" --format '{{(index .NetworkSettings.Networks "s3-voice-ai-edge_front").IPAddress}}')"
 [ -n "$IP" ] || fail GATEWAY_IP_UNKNOWN
 old="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
@@ -203,12 +248,18 @@ RELOADED=1
 docker kill --signal=SIGUSR1 "$G" >/dev/null || fail CADDY_SIGNAL_RELOAD_FAILED
 status=0
 for i in $(seq 1 15); do
-  status="$(curl -sS --max-time 6 -H "Host: $H" -o "$B/new-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
+  status="$(curl --noproxy '*' -sS --max-time 6 -H "Host: $H" -o "$B/new-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
   if [ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html"; then break; fi
   sleep 1
 done
-[ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html" ||
-fail SIGNAL_RELOAD_IGNORED_OR_NEW_ROOT_UNHEALTHY
+if ! { [ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html"; }; then
+  case "$status" in
+    301|302|303|307|308) fail ROOT_STILL_REDIRECTING ;;
+    502|503|504) fail UPSTREAM_BAD_GATEWAY ;;
+    000|0|"") fail GATEWAY_ORIGIN_UNREACHABLE ;;
+    *) fail NEW_ROOT_HTTP_OR_BODY_UNEXPECTED ;;
+  esac
+fi
 newold="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
 fail OLD_WEBUI_LOST
 [ "$old" = "$newold" ] || fail OLD_WEBUI_CHANGED
