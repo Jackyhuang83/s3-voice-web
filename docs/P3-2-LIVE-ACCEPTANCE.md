@@ -1,4 +1,16 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29 late: owner confirms RIGHT call leaves no message in chat
+
+**Confirmed firsthand:** RIGHT continuous call showed three bouncing dots and "Thinking...", but after closing the call the chat contained **NO user transcript and NO model reply**. LEFT voice dictation succeeds: it transcribes, inserts text, manual send gets normal model answer. Do not ask for this evidence again.
+
+**Causal boundaries:** Since no user message was created, the RIGHT call did not complete STT-to-chat submission. This does *not* establish whether it never sent audio, received an empty transcript, or failed at client-side chat submission. Last 12h STT HTTP 200 totals are aggregated and cannot be tied to this specific call. Browser TTS is not the correct first repair target; without user message or model response it has nothing to speak.
+
+**Official source audit:** v0.13.5 CallOverlay.svelte calls transcribeAudio then submits only nonempty res.text; Thinking begins *before* transcription returns. It wraps the native MediaRecorder chunks as audio/wav and recording.wav even when Safari's actual recorder container could be MP4. The successful LEFT VoiceRecording.svelte preserves actual media MIME and matching extension. This is a plausible source-level incompatibility, not yet established by the owner's recorded bytes. Upstream main still uses the same wrapper; no released fix for this exact mismatch is confirmed. Earlier upstream microphone issues #18621 and #26974 do not prove a match to this particular failure. A second independent cause is frontend submitHandler returning a deferred/rejected status after successful STT, e.g. a pending chat action.
+
+**Private, read-only evidence without another voice test:** Existing Open WebUI audio cache persists original transcriptions/<uuid>.<ext> and the corresponding Whisper-generated <uuid>.json. The same PR now includes deploy/openwebui/read-only-existing-call-artifacts.sh that counts recent WAV/MP4/WebM inputs, checks WAV container signatures (RIFF/MP4/WebM/Ogg), and counts whether a matching transcription JSON has **nonempty** recognized text, without printing filenames, transcripts, audio, UUIDs or secrets; no calls, uploads, redeploys or restarts. Counts are aggregate only and may not uniquely identify the owner's request.
+
+**Acceptance/implementation constraints:** Do not alter working LEFT dictation, text, image, DDGS or public gateway. Do not custom-code a new call stack under GDGS unless explicitly approved after mature upstream alternatives have been exhausted. The browser continuous call still **FAIL**, PR #18 Draft.
+
 ## 2026-11-29: Critical user clarification — dictation works, CALL mode fails
 
 **Real acceptance evidence:** Owner distinguished two distinct buttons at the right of the composer:
