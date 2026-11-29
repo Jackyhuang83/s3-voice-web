@@ -111,6 +111,7 @@ rollback() {
   local rc=$?
   trap - EXIT
   if [ "$COMPLETE" = 0 ]; then
+    local restored=1
     if [ "$WRITTEN" = 1 ]; then
       if ! python3 - "$SRC" "$B/original.Caddyfile" <<'PY'
 import os,sys
@@ -123,12 +124,11 @@ PY
         echo PILOT_HOST_ROLLBACK_FAILED_KEEP_NETWORK >&2
       fi
     fi
-    local restored=1
     if [ "$RELOADED" = 1 ]; then
       if ! docker kill --signal=SIGUSR1 "$G" >/dev/null; then
         restored=0
         echo PILOT_CADDY_ROLLBACK_SIGNAL_FAILED >&2
-      else
+      elif [ "$restored" = 1 ]; then
         # Verify that the OLD Caddy root handler is back before detaching pilot.
         restored=0
         for i in $(seq 1 15); do
