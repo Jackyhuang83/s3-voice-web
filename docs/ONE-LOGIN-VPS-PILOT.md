@@ -138,7 +138,7 @@ S3_WEB
 - **自动保护旧服务**：启动后只读报告 RAM/Swap 使用情况并检查原有运行中的 Docker 容器仍然处于 Running；若实例启动或存活检查失败、发现旧容器停止，则只停止本次创建的隔离实例，保留其配置/数据卷以便核对。无法保证旧服务性能不受影响，因此观察到显著卡顿时应主动停止 pilot。
 - Compose 的唯一新增部署配置是独立测试实例的 127.0.0.1:18081 回环端口、**不设置任何 Docker RAM/Swap/pids 限额**（兼容没有 cgroup Swap controller 的 VPS），保留上游原生 Responses API 模式。不公开服务端口、不修改旧 Caddy/Cloudflare Tunnel/Access，也不加入任何自写搜索、识图或语音功能。
 - API Key 只保存在 VPS 上新目录的 .env.private，权限 600；独立管理员是 pilot.owner@example.com，随机密码仅保存在 /opt/s3-voice-openwebui-pilot/admin-password.txt，权限 600。**脚本不会打印这两项秘密**。
-- 资源门禁、官方镜像启动以及本地 /health 是自动验收；只能证明独立实例正常，不等于模型真实回复、图片理解、新闻引用、浏览器麦克风或正式网站切换已经通过。
+- 兼容性检查、官方镜像启动以及本地 /health 是自动验收；只能证明独立实例正常，不等于模型真实回复、图片理解、新闻引用、浏览器麦克风或正式网站切换已经通过。
 - 如果配置中的模型网关没有可发现的 /models 列表，可在 Open WebUI 官方 Connections 里设置 Model IDs；本部署没有自制 API 兼容代理。上游 v0.13.5 官方源码支持 `OPENAI_API_CONFIGS` 的 `api_type=responses`。
 
 ## 访问与回退
@@ -155,4 +155,4 @@ cd /opt/s3-voice-openwebui-pilot && docker compose -f compose.yaml -f compose.pi
 
 如果需要反馈，只粘贴最后的 `PILOT_...` 状态行。不要发 API Key、管理员密码、models.json 或全量 Docker 环境。历史旧网页及设备语音服务全部保持原样。
 
-GDGS：既定 P2-2 范围内仅新增一次零权重的 Compose/运维手册 PR，生产 20% 验收仍以真实上线证据为准。
+GDGS：P3-1 是零权重的 VPS 兼容性修复 PR，下一项 P3-2（20%）仍须真实的生产模型及入口验收；GitHub CI 不等于生产验收。
