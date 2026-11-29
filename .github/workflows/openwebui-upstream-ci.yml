@@ -32,6 +32,19 @@ jobs:
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_WEB_LOADER == "True"
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL == "True"
           '
+      - name: Confirm pilot overlay binds only localhost and limits memory
+        run: |
+          docker compose -f deploy/openwebui/compose.yaml -f deploy/openwebui/compose.pilot.yaml config --format json | jq -e '
+            .services["open-webui"].image == "ghcr.io/open-webui/open-webui:v0.13.5"
+            and .services["open-webui"].ports | length == 1
+          '
+          docker compose -f deploy/openwebui/compose.yaml -f deploy/openwebui/compose.pilot.yaml config --format json | jq -e '
+            .services["open-webui"].ports[0].host_ip == "127.0.0.1"
+            and .services["open-webui"].ports[0].published == "18081"
+            and .services["open-webui"].ports[0].target == 8080
+            and .services["open-webui"].mem_limit == "2g"
+            and .services["open-webui"].environment.OPENAI_API_CONFIGS == "{\"0\":{\"api_type\":\"responses\"}}"
+          '
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
           set -eu
