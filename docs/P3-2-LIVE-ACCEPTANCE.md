@@ -1,4 +1,26 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
+## 2026-11-29: owner-reported Safari Standard voice call stuck at "Thinking..."
+
+**Owner observation (real browser):** three animated black dots, text \`正在思考…\` ("Thinking..."), and no model reply or audio output. Search, text chat and image analysis are separately accepted and MUST NOT be changed. **Safari continuous voice: FAIL, unaccepted.**
+
+**Official upstream v0.13.5 evidence and call-stage boundary:**
+- \`src/lib/components/chat/MessageInput/CallOverlay.svelte\` lines 279-314: the \`loading = true\` state that renders *Thinking...* is set **before** \`transcribeHandler\` calls the server at \`/api/v1/audio/transcriptions\`; it remains true while \`submitPrompt\` awaits the chat generation. Dots plus "Thinking..." prove neither STT success nor a model response.
+- Lines 250-275: audio transcriptions must return \`res.text\` before the chat submit is invoked. If no transcript is returned, downstream chat/TTS cannot start.
+- \`backend/open_webui/routers/audio/__init__.py\` lines 1167-1189: unset STT engine selects local faster-whisper; lines 868-894 initialize the model on first transcription; \`backend/open_webui/config.py\` defaults \`WHISPER_MODEL=base\`.
+- Current \`deploy/openwebui/compose.yaml\` explicitly sets neither \`AUDIO_STT_ENGINE\` nor \`AUDIO_TTS_ENGINE\` (defaults only, subject to persisted admin DB overrides). Under a limited 2 vCPU / 4 GiB VPS, local model initialization/download/CPU stalls are a plausible cause **but not proven** without real STT status/error evidence. Official reference: https://docs.openwebui.com/troubleshooting/audio/ and https://docs.openwebui.com/troubleshooting/performance/.
+- Standard call mode does NOT support browser Web STT as a drop-in substitute (https://docs.openwebui.com/features/chat-conversations/chat-features/voice-mode/). Do not recommend "switch Web Speech STT on" as a Standard call fix.
+- Default empty TTS backend selects browser speech synthesis. TTS is only the problem if the user transcript and model reply already completed; do not prematurely change TTS.
+
+**Single read-only stage diagnosis, no extra voice test required:** \`deploy/openwebui/read-only-voice-stage-diagnostic.sh\`. It checks the allowed STT/TTS config keys from read-only SQLite, marks any environment fallback, and categorizes the last 12h of existing Open WebUI logs into STT transcription, model chat and TTS HTTP status counts plus nonsecret error markers; no raw log messages, API keys, transcripts or requests are printed, no tests run, no services restarted. It is only diagnostic code; **CI success does not mean Safari voice is fixed.**
+
+**Expected next decision based on stage evidence:**
+- STT never arrives: investigate iPhone Safari recorder, browser permission/recording, Cloudflare request handling or recorder MIME without altering backends.
+- STT request is pending/fails: isolate native Whisper loading/CPU/download vs audio container/codec support. Reuse official Open WebUI STT configuration and supported providers only, not self-written ASR.
+- STT HTTP 200 plus model chat completed, no audible response: isolate browser TTS availability, Safari autoplay policy, or officially configured TTS, without touching search.
+- No successful STT and no backend chat call: TTS and the LLM are not yet eligible for blame.
+
+PR #18 remains Draft; browser voice remains outside production acceptance.
+
 ## 2026-11-29: owner formally accepts Web Search functionality
 
 **Decision:** owner explicitly confirmed “那目前就算搜索功能验证完了” after a real browser chat returned **8 cited search sources** under the working Open WebUI DDGS Auto setup. **Web Search feature acceptance: PASS**. No more search feature debugging, engine migration, crawler development or repeated VPS probes for this issue.
