@@ -19,6 +19,9 @@ The user already ran an official **isolated** Open WebUI v0.13.5 pilot successfu
 | Real DDGS search | PILOT_DDGS_SEARCH_PASS_ITEMS_3 | PASS search backend; not proof of cited chat answer |
 | Official file upload and removal | PILOT_IMAGE_UPLOAD_PASS, PILOT_IMAGE_TEST_CLEANUP_PASS | PASS upload only; vision inference not yet proven |
 | Earlier direct chat HTTP 401 | Isolated prior failure; all three routes later HTTP 200 | Recovered but root cause unproven; don't invent a fix |
+| Actual Responses text content using `gpt-6.1-sol` | User's VPS result `PILOT_REAL_TEXT_PASS` | **PASS**, expected nonempty target content confirmed |
+| Actual Responses image understanding using `gpt-6.1-sol` | User's VPS result `PILOT_REAL_VISION_PASS` | **PASS**, four synthetic color bands recognized in order |
+| Production route still unchanged | `PILOT_PRODUCTION_ROUTE_UNCHANGED` | PASS isolated pilot boundary |
 | Safari speech, HTTPS staging, Access, production switch | No proof | BLOCKED / NOT PERFORMED |
 
 ## Official source choices
@@ -132,9 +135,20 @@ PY
 
 ## Last go/no-go gates for P3-2
 
-1. **Provider actual content and vision**: PILOT_REAL_TEXT_PASS and PILOT_REAL_VISION_PASS, or explicit failure/unsupported capability; don't equate upstream HTTP 200 with accurate output.
+1. **Provider actual content and vision — PASSED on VPS**: PILOT_REAL_TEXT_PASS and PILOT_REAL_VISION_PASS from one real run of upstream official Responses API through Open WebUI. Both were confirmed by the user's actual shell output; no more repeated model/vision probes are needed.
 2. **End-to-end current-news chat**: Open the official interface through an independently protected HTTPS staging route, choose one of the actual discovered model IDs, enable Web Search in the model and in the chat, ask a dated question and verify that the answer contains real source links. DDGS 3 backend results alone are insufficient. If built-in Native search tool calling fails, evaluate upstream-supported Legacy mode; do not write a custom engine.
 3. **iPhone Safari audio**: On protected HTTPS staging, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
 4. **Security + cutover**: Preserve Cloudflare Access owner-only auth. Before changing any existing webvoice route, create and test an independent owner-only staging hostname, verify anonymous requests rejected and rollback to old origin, then route only after 1–3 pass and owner authorizes. Check existing Docker container IDs and resource health before and after. Do not publish the new pilot's loopback port or weaken Access.
 
-**Acceptance status:** P0 100%, P1 100%, P2 100%, P3 not complete (P3-2 unearned 20%). Overall 80%. Source/CI success never counts as live Safari/Cloudflare verification.
+## Safe HTTPS staging topology — source review, not yet implemented
+
+Existing public `webvoice.cncloudx.com` reaches the stable old UI through the existing **`s3-voice-ai` Cloudflare Tunnel** and `s3-voice-webui-gateway:8080`; XiaoZhi hardware stays on `voice.cncloudx.com`. Those two production hostnames and their Cloudflare Access/Tunnel routes MUST remain unchanged. For testing, propose a new hostname `webvoice-pilot.cncloudx.com` only after confirming it is unassigned.
+
+Cloudflare official published-application documentation permits adding a *separate hostname* to an existing Tunnel. Configure a separate Cloudflare Access **Self-hosted** application for the staging hostname with owner-only allowlist and email One-Time PIN **BEFORE** publishing a hostname route; do not weaken Access or inadvertently publish an unprotected instance.
+
+The new pilot currently binds **host loopback** `127.0.0.1:18081` and its Docker project is isolated (`s3-voice-openwebui-pilot_pilot`). **Crucial Docker boundary**: if `s3-voice-ai-tunnel` is a Docker container (previous logs show that it is), its `localhost` refers to the tunnel container, NOT host `127.0.0.1`; Cloudflare Service URL `http://localhost:18081` is therefore NOT justified. Likewise the pilot's `open-webui` container name is not automatically reachable from the existing Tunnel's Docker network. First confirm the two containers' actual Docker network names and the specific tunnel connectivity **read-only**. Only then define an isolated network-only bridge/sidecar route using supported Docker networks and unmodified official Open WebUI, with no changes to existing gateway/tunnel/4B containers. Never attach an unprotected external host port or replace the old production route.
+
+Staging gates: Access deny when unauthenticated; valid owner OTP; independent Open WebUI admin login; sourced current-news chat through official DDGS; iPhone Safari mic/speech playback under HTTPS; current old `webvoice.cncloudx.com/webui/` and 4B `voice.cncloudx.com` remain reachable. A staged route creation is a Cloudflare configuration change; it is **NOT** authorized or executed by this GitHub-only PR. Retain one-click reversible route restoration plan before any final production cutover. See [Cloudflare Tunnel routes](https://developers.cloudflare.com/cloudflare-one/networks/routes/add-routes/) and [Access self-hosted apps](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
+
+**Acceptance status:** P0 100%, P1 100%, P2 100%, P3 not complete (P3-2 20% remains unearned until real HTTPS+voice+Cloudflare cutover). Overall 80%. Official CI checks passed on the earlier PR #18 head; recheck on this updated commit before any merge. Source/CI success never counts as live Safari/Cloudflare verification.
+
