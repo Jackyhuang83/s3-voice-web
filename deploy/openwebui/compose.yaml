@@ -19,6 +19,10 @@ services:
       ENABLE_SIGNUP: "False"
       ENABLE_WEB_SEARCH: "True"
       WEB_SEARCH_ENGINE: "duckduckgo"
+      # Upstream-recommended SQLite low-spec profile (NOT custom backend).
+      DATABASE_POOL_SIZE: "8"
+      DATABASE_SQLITE_PRAGMA_CACHE_SIZE: "-2000"
+      DATABASE_SQLITE_PRAGMA_MMAP_SIZE: "0"
       # Standard upstream image includes local Whisper. Leave supported
       # upstream voice defaults intact; never bridge XiaoZhi/A03 via custom WS.
     expose:
