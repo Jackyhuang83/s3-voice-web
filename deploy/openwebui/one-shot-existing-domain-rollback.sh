@@ -41,8 +41,9 @@ assert (("--config" in a and a[a.index("--config")+1:a.index("--config")+2]==["/
 docker exec "$G" sh -c 'test "$(cat /proc/1/comm)" = caddy' || fail NOT_CADDY_PID1
 
 # Validate the mounted original with the official Caddy binary before writing.
-docker cp "$B/original.Caddyfile" "$G:/tmp/p3-2-rollback-original.Caddyfile" >/dev/null
-docker exec "$G" caddy validate --config /tmp/p3-2-rollback-original.Caddyfile --adapter caddyfile >/dev/null ||
+# Verify via official stdin-capable Caddy adapter; read-only rootfs is intentional.
+docker exec -i -w /etc/caddy "$G" caddy adapt --config - --adapter caddyfile --validate \
+  < "$B/original.Caddyfile" >/dev/null 2>&1 ||
 fail ORIGINAL_CADDYFILE_INVALID
 # Verify the current OLD and NEW routes before changing the gateway.
 IP="$(docker inspect "$G" --format '{{(index .NetworkSettings.Networks "s3-voice-ai-edge_front").IPAddress}}')"
