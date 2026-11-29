@@ -1,5 +1,35 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
 
+## 2026-11-29: four real web-search backend failures; pinned DDGS provider is risk
+
+Owner's existing read-only output:
+\`\`\`text
+WEB_SEARCH_DIAG_CONTAINER_RUNNING_PASS
+WEB_SEARCH_DIAG_SQLITE_READ_TYPEERROR
+WEB_SEARCH_DIAG_WEB_SEARCH_ENABLE=true
+WEB_SEARCH_DIAG_WEB_SEARCH_ENGINE=duckduckgo
+WEB_SEARCH_DIAG_WEB_SEARCH_DDGS_BACKEND=duckduckgo
+WEB_SEARCH_DIAG_WEB_SEARCH_CONCURRENT_REQUESTS=0
+WEB_SEARCH_DIAG_WEB_SEARCH_RESULT_COUNT=3
+WEB_SEARCH_DIAG_WEB_SEARCH_BYPASS_WEB_LOADER=true
+WEB_SEARCH_DIAG_WEB_SEARCH_BYPASS_EMBEDDING_AND_RETRIEVAL=true
+WEB_SEARCH_DIAG_SEARCH_FAILURE_MARKERS=4
+WEB_SEARCH_DIAG_ERROR_1=UNCLASSIFIED_BACKEND_EXCEPTION
+WEB_SEARCH_DIAG_ERROR_2=UNCLASSIFIED_BACKEND_EXCEPTION
+WEB_SEARCH_DIAG_ERROR_3=UNCLASSIFIED_BACKEND_EXCEPTION
+WEB_SEARCH_DIAG_ERROR_4=UNCLASSIFIED_BACKEND_EXCEPTION
+WEB_SEARCH_DIAG_COMPLETE_READ_ONLY_PASS
+\`\`\`
+
+**Known:** legacy Web Search executed and raised server-side errors; no end-to-end sourced news answer. The first diagnostic's SQLite \`TypeError\` means it DID NOT verify persisted database keys and returned environment defaults. Four \`UNCLASSIFIED\` classifications are a failure of detail capture and do not establish a 403/429, timeout, DDGS no-results, or any root cause. Read-only diagnostic was hardened to support SQLite JSON scalar/null values and explicitly print DB-versus-env provenance; future use is optional, not a reason to force repeated VPS tests.
+
+**Relevant mature upstream evidence:** \`v0.13.5\` pins \`ddgs==9.14.4\` in \`pyproject.toml\` and \`backend/requirements.txt\`. The genuine upstream DDGS issue [deedy5/ddgs #498](https://github.com/deedy5/ddgs/issues/498) reports \`backend="duckduckgo"\` returning an HTTP 202 anti-bot anomaly and \`DDGSException: No results found.\` with the pinned library version; another [unslothai/unsloth #16664](https://github.com/unslothai/unsloth/issues/16664) reports this same version sometimes working with \`backend="auto"\` because other engines, notably Yandex, remain available. **These are evidence of a plausible risk, NOT evidence that this VPS has the same exception.** Also note upstream [open-webui #24188](https://github.com/open-webui/open-webui/issues/24188) reports a separate DDGS 9.x \`backend="auto"\` defect on earlier versions; do not claim Auto always succeeds.
+
+**Official no-redeploy bounded change:** In the existing Open WebUI admin **Settings → Web Search**, preserve **Search Engine = DuckDuckGo (DDGS)** but change **DDGS Backend** from pinned **DuckDuckGo** to **Auto** and Save. Native settings are persisted in the DB; a UI settings save is sufficient for the next chat and does not require restarting Docker, changing a model API, or altering text/image/Cloudflare. Do not confuse provider (\`WEB_SEARCH_ENGINE=duckduckgo\`) with engine backend (\`DDGS_BACKEND=auto\`). Keep **Function Calling = Legacy**, **Web Search on**, **Code Interpreter off** for the single chat as already configured. One real new dated search with result citations is the acceptance gate. If it fails, stop switching settings: investigate sanitized actual DDGS exception via the improved read-only diagnostic or official logs; choose a *different mature search provider* only if an accessible/approved upstream engine is proven from VPS, never write a custom crawler.
+
+This small UI change must not be represented as tested or complete until user provides actual sourced chat result. Web Search remains **FAIL** until then. Safari voice remains untouched.
+
+
 ## 2026-11-29: User-observed raw \`<code_interpreter>\` instead of sourced search
 
 **User-provided actual output after changing Function Calling to Legacy:** the assistant said it would use Python to search, then printed a raw \`<code_interpreter type="code" lang="python">\` block containing \`pyodide.http.pyfetch\` calls for Google/Bing RSS. The output contained **no verified search results, no actual search tool status, and no source citations**. This is **FAIL**, not evidence that search ran. Do not change the provider, DDGS engine, Caddy, Access, or audio.
