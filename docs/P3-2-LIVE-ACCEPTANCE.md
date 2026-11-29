@@ -140,6 +140,29 @@ PY
 3. **iPhone Safari audio**: On existing Access-protected HTTPS hostname, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
 4. **Security + cutover**: Preserve existing Cloudflare Access, Tunnel and owner-only auth with **no new Cloudflare setup**. Prove existing hostname root access protection, archive existing gateway route, and preserve old `/webui/` URL; only then consider reversible VPS gateway root route switch with explicit pre/post checks and rollback. Check Docker container IDs and resource health. Do not publish a port or weaken Access.
 
+## 2026-11-29: actual Caddy adapter source order confirmed, corrective route only
+
+Owner's VPS returned:
+```text
+ROUTE_DIAG_HOST_ORIGINAL_RESTORED_PASS
+ROUTE_DIAG_FAILED_CANDIDATE_AVAILABLE_PASS
+ROUTE_DIAG_ORIGINAL_LEGACY_REDIRECT_PRESENT
+ROUTE_DIAG_ORIGINAL_PILOT_PROXY_NOT_DETECTED
+ROUTE_DIAG_CANDIDATE_LEGACY_REDIRECT_PRESENT
+ROUTE_DIAG_CANDIDATE_PILOT_PROXY_PRESENT
+ROUTE_DIAG_CANDIDATE_REDIRECT_ORDER_BEFORE_PILOT
+ROUTE_DIAG_READ_ONLY_COMPLETE_PASS
+```
+This confirms actual vendor-adapted Caddy routing placed the old `/ → /webui/` redirect ahead of the new reverse proxy, despite successful SIGUSR1 reload. The earlier CI synthetic site had no old redirect, so passing it was not proof for production. The old production Caddyfile was already restored byte-for-byte; do not re-check models/images/Access.
+
+**Minimum mature Caddy correction within PR #18:** do not alter Cloudflare Tunnel/Access, Docker Gateway image or 4B. Rewrite **only** the existing root redirect's matcher so it preserves its original `/` → `/webui/` behavior for other hostnames but explicitly excludes host `webvoice.cncloudx.com`; use Caddy's supported named matcher `not host`. Keep the existing original redirect/legacy `/webui/` handlers otherwise intact. Add exactly one host-scoped, `not path /webui /webui/*` native `handle` pointing to existing pilot alias. Before any production Caddyfile write, the script must verify original Caddyfile equals last rollback snapshot, accept only recognized exact root redirect forms (simple named `path /` or literal `/`), reject complex/unknown syntax, validate candidate via official read-only-rootfs Caddy adapter, connect only pilot network, and verify upstream from within Gateway. If the real source form is outside those supported patterns, fail before any route mutation. No custom request proxy/crawler, no global Caddy directive-order override.
+
+**CI acceptance gates:** official Caddy v2.11.7 `--read-only` and `admin off`: new host `/` must match pilot reverse proxy (returns 502 with deliberately unresolvable test upstream), `/webui/` remains HTTP 200, unrelated host's `/` remains legacy HTTP 302. SIGUSR1 must restore old HTTP 302 and then again activate the corrected candidate. Also validate the direct-path redirect variant and prove undefined/complex redirect matcher is rejected before cutover. Note that CI's intentional 502 demonstrates **routing precedence**, not a live pilot outage.
+
+Official sources: https://caddyserver.com/docs/caddyfile/directives ; https://caddyserver.com/docs/caddyfile/directives/handle ; https://caddyserver.com/docs/caddyfile/matchers .
+
+**Production gate remains separate:** after CI and only then, one guarded one-shot VPS action may attempt reversible cutover; P3 remains unearned and overall 80% until actual new UI is confirmed. Safari voice and current-news citations still require a real protected browser session.
+
 ## P3-2 follow-up: confirmed rollback, official Caddy redirect precedence regression
 
 Actual owner VPS read-only result:
