@@ -1,0 +1,140 @@
+# P3-2 official Open WebUI live acceptance — 2026-11-29
+
+## Scope, roadmap and non-negotiable boundaries
+
+This is the **one planned P3-2 PR (20% project weight, unearned until real acceptance)**. Existing stages remain P0 20% (2 PR, completed), P1 45% (2 PR, completed), P2 15% (5 PR, completed), P3 20% (P3-1 PR #17 at 0% weight completed; P3-2 at 20% weight pending live acceptance). This PR changes only official Open WebUI declarative configuration, operator documentation and CI checks. It does not add a custom crawler, speech engine, image transform, model proxy, front end, or Cloudflare route. Existing 4B/XiaoZhi, ASR/TTS, HomeSphere, MiniProbe, Caddy, Cloudflare Access, tunnel and original WebUI are not modified.
+
+The user already ran an official **isolated** Open WebUI v0.13.5 pilot successfully on localhost 127.0.0.1:18081 with named Docker volume and no production restarts. This PR synchronizes the GitHub default OpenAI-compatible base URL with the **already live-configured** optimized provider, https://opt.vpsnat.com/v1. The original config at https://ai.vpsnat.com/v1 remains in Git history. Existing persistent Open WebUI admin config is not overwritten by changing Compose; the production-local DB and .env.private already have the corrected key and URL.
+
+## User-provided real VPS evidence (not CI simulation)
+
+| Verification | Evidence | Acceptance |
+| --- | --- | --- |
+| Official image v0.13.5, startup, /health, localhost-only port | Docker pilot log: pull 19/19, Up 3/3, PILOT_OPENWEBUI_HEALTH_PASS, PILOT_LOCAL_PORT_ONLY_127.0.0.1_18081_PASS | PASS isolated instance only |
+| Other running containers | PILOT_EXISTING_RUNNING_CONTAINERS_PRESERVED_PASS | PASS at check time; no guarantee against later performance pressure |
+| Host resources after startup | MemAvailable 1123 MiB, SwapFree 3182 MiB | Recorded; do not extrapolate sustained capacity |
+| Admin and provider config | PILOT_ADMIN_LOGIN_PASS, PILOT_DB_ENV_KEY_MATCH_PASS | PASS |
+| Provider model discovery | Four model IDs: gpt-6.1-sol, gpt-6-astra, gpt-6.2-sol, gpt-6.2-astra | PASS discovery only |
+| Direct provider /responses, WebUI /openai/responses and /openai/chat/completions | Each HTTP 200 with test credentials | PASS transport/authorization only; **response text not inspected** |
+| Real DDGS search | PILOT_DDGS_SEARCH_PASS_ITEMS_3 | PASS search backend; not proof of cited chat answer |
+| Official file upload and removal | PILOT_IMAGE_UPLOAD_PASS, PILOT_IMAGE_TEST_CLEANUP_PASS | PASS upload only; vision inference not yet proven |
+| Earlier direct chat HTTP 401 | Isolated prior failure; all three routes later HTTP 200 | Recovered but root cause unproven; don't invent a fix |
+| Safari speech, HTTPS staging, Access, production switch | No proof | BLOCKED / NOT PERFORMED |
+
+## Official source choices
+
+- Open WebUI v0.13.5 upstream routers/openai.py exposes both /openai/responses and /openai/chat/completions, with Responses conversion in upstream itself. Use these, never a handwritten adapter.
+- Official DDGS uses WEB_SEARCH_ENGINE=duckduckgo, with current low-RAM bypass of web loading/embedding. Search-engine snippets can be returned without any web-cited model answer.
+- Follow https://docs.openwebui.com/features/chat-conversations/web-search/providers/ddgs/ and https://docs.openwebui.com/troubleshooting/web-search/: enable web search on model and chat; the selected model must handle the configured tool calling mode. A real UI answer with linked evidence remains the acceptance gate.
+- Follow https://docs.openwebui.com/reference/https/ and https://docs.openwebui.com/features/chat-conversations/chat-features/voice-mode/: microphone/voice requires browser secure origin and actual iPhone Safari. The local VPS loopback /health does NOT prove mobile voice. Do not enable costly local transcription models just to manufacture a green check.
+
+## One local, read-only model + vision probe (run once on existing VPS only)
+
+This command calls Open WebUI's **existing authenticated official endpoints**, without restarts, writes, new dependencies or a new web service. It sends exactly two small model calls (potential API billing); it does not disclose credentials or print model output. It checks the actual returned text and a synthetic four-stripe test image; the test image does not touch storage. Failure leaves the stable services unchanged. The exact vision capability depends on provider/model support.
+
+~~~bash
+cd /opt/s3-voice-openwebui-pilot && python3 - <<'PY'
+import base64
+import json
+import re
+import struct
+import zlib
+from pathlib import Path
+from urllib.request import Request, build_opener, ProxyHandler
+from urllib.error import HTTPError, URLError
+
+BASE = "http://127.0.0.1:18081"
+MODEL = "gpt-6.1-sol"
+client = build_opener(ProxyHandler({}))
+
+def show(name, value):
+    print("PILOT_" + name + "_" + value, flush=True)
+
+def post(path, body, token=None, timeout=100):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = Request(BASE + path, json.dumps(body).encode(), headers)
+    try:
+        with client.open(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read(1048576))
+    except HTTPError as e:
+        return e.code, {}
+    except (URLError, ValueError, TimeoutError):
+        return 0, {}
+
+def output_text(data):
+    if not isinstance(data, dict):
+        return ""
+    value = data.get("output_text")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    parts = []
+    for item in data.get("output", []):
+        if isinstance(item, dict):
+            for part in item.get("content", []):
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+    return " ".join(parts).strip()
+
+password = Path("admin-password.txt").read_text().strip()
+status, auth = post("/api/v1/auths/signin", {
+    "email": "pilot.owner@example.com", "password": password
+})
+token = auth.get("token") if isinstance(auth, dict) else None
+if status != 200 or not token:
+    show("LIVE_AUTH", "FAIL")
+    raise SystemExit(1)
+
+status, answer = post("/openai/responses", {
+    "model": MODEL, "input": "仅输出 S3_OK",
+    "stream": False, "max_output_tokens": 384
+}, token, timeout=120)
+txt = output_text(answer)
+if status != 200 or "S3_OK" not in txt:
+    show("REAL_TEXT", "FAIL_HTTP_" + str(status) if status != 200
+         else "FAIL_EMPTY_OR_UNEXPECTED_CONTENT")
+    raise SystemExit(1)
+show("REAL_TEXT", "PASS")
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data +
+            struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+w, h = 256, 128
+palette = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 235, 0)]
+row = b"\x00" + b"".join(bytes(palette[x // 64]) for x in range(w))
+png = (b"\x89PNG\r\n\x1a\n" +
+       chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+       chunk(b"IDAT", zlib.compress(row * h)) +
+       chunk(b"IEND", b""))
+uri = "data:image/png;base64," + base64.b64encode(png).decode()
+status, answer = post("/openai/responses", {
+    "model": MODEL,
+    "input": [{"role": "user", "content": [
+        {"type": "input_text", "text": "描述图片中从左到右的四条颜色带，按顺序只写颜色名称。"},
+        {"type": "input_image", "image_url": uri, "detail": "low"}
+    ]}],
+    "stream": False, "max_output_tokens": 384
+}, token, timeout=120)
+txt = output_text(answer).lower()
+passed = bool(re.search(r"红.*绿.*蓝.*黄|red.*green.*blue.*yellow", txt))
+if status == 200 and passed:
+    show("REAL_VISION", "PASS")
+elif status == 200:
+    show("REAL_VISION", "FAIL_UNEXPECTED_CONTENT")
+else:
+    show("REAL_VISION", "FAIL_HTTP_" + str(status))
+show("PRODUCTION_ROUTE", "UNCHANGED")
+show("SAFARI_VOICE", "PENDING_REAL_HTTPS_BROWSER")
+PY
+~~~
+
+## Last go/no-go gates for P3-2
+
+1. **Provider actual content and vision**: PILOT_REAL_TEXT_PASS and PILOT_REAL_VISION_PASS, or explicit failure/unsupported capability; don't equate upstream HTTP 200 with accurate output.
+2. **End-to-end current-news chat**: Open the official interface through an independently protected HTTPS staging route, choose one of the actual discovered model IDs, enable Web Search in the model and in the chat, ask a dated question and verify that the answer contains real source links. DDGS 3 backend results alone are insufficient. If built-in Native search tool calling fails, evaluate upstream-supported Legacy mode; do not write a custom engine.
+3. **iPhone Safari audio**: On protected HTTPS staging, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
+4. **Security + cutover**: Preserve Cloudflare Access owner-only auth. Before changing any existing webvoice route, create and test an independent owner-only staging hostname, verify anonymous requests rejected and rollback to old origin, then route only after 1–3 pass and owner authorizes. Check existing Docker container IDs and resource health before and after. Do not publish the new pilot's loopback port or weaken Access.
+
+**Acceptance status:** P0 100%, P1 100%, P2 100%, P3 not complete (P3-2 unearned 20%). Overall 80%. Source/CI success never counts as live Safari/Cloudflare verification.
