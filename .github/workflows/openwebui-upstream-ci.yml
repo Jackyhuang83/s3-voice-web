@@ -94,6 +94,8 @@ jobs:
             admin off
           }
           :8080 {
+            @legacy_root path /
+            redir @legacy_root /webui/ 302
             handle_path /webui/* {
               respond "legacy" 200
             }
@@ -110,49 +112,49 @@ jobs:
           Path('/tmp/p3-caddy/make.py').write_text(part)
           PY
           python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
-          # Regression for the REAL legacy site which used / -> /webui/.
-          # A top-level Caddy redir is sorted BEFORE a new handle matcher,
-          # so validating syntax alone does not establish that new / is served.
-          cat >/tmp/p3-caddy/legacy-redirect.Caddyfile <<'CADDY'
+          # Regress the diagnosed real source: root redirect must be excluded
+          # ONLY for webvoice.cncloudx.com, while other hosts keep 302.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/p3-caddy/candidate.Caddyfile').read_text()
+          assert 'redir @s3_legacy_root_except_webvoice /webui/ 302' in p
+          assert 'not host webvoice.cncloudx.com' in p
+          assert 'host webvoice.cncloudx.com' in p
+          assert 'path /' in p
+          print('P3_2_LEGACY_REDIRECT_HOST_EXCEPTION_GENERATED_PASS')
+          PY
+          # Support a common native direct path matcher, without any changes
+          # to other Caddyfile directives. The converter must reject unknown
+          # complex redirect matcher syntax rather than guessing.
+          cat >/tmp/p3-caddy/direct-redirect.Caddyfile <<'CADDY'
           {
             admin off
           }
           :8080 {
-            @legacy_root path /
-            redir @legacy_root /webui/ 302
+            redir / /webui/ 302
             handle_path /webui/* {
               respond "legacy" 200
             }
             handle {
-              respond "legacy root" 200
+              respond "fallback" 200
             }
           }
           CADDY
           python3 /tmp/p3-caddy/make.py \
-            /tmp/p3-caddy/legacy-redirect.Caddyfile \
-            /tmp/p3-caddy/legacy-with-pilot.Caddyfile
+            /tmp/p3-caddy/direct-redirect.Caddyfile \
+            /tmp/p3-caddy/direct-candidate.Caddyfile
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
-            caddy adapt --config /work/legacy-with-pilot.Caddyfile --adapter caddyfile \
-            >/tmp/p3-caddy/legacy-with-pilot.json
-          python3 - <<'PY'
-          import json
-          data=json.load(open('/tmp/p3-caddy/legacy-with-pilot.json'))
-          handlers=[]
-          def walk(routes):
-              for r in routes:
-                  for h in r.get('handle',[]):
-                      if h.get('handler') in ('static_response','reverse_proxy'):
-                          handlers.append(h)
-                      walk(h.get('routes',[]))
-          for srv in data['apps']['http']['servers'].values(): walk(srv['routes'])
-          redir=min(i for i,h in enumerate(handlers) if h.get('handler')=='static_response'
-                    and str(h.get('status_code'))=='302')
-          pilot=min(i for i,h in enumerate(handlers) if h.get('handler')=='reverse_proxy'
-                    and any('s3-voice-openwebui-pilot:8080' in str(u.get('dial',''))
-                            for u in h.get('upstreams',[])))
-          assert redir < pilot
-          print('P3_2_REAL_STYLE_ROOT_REDIR_PRECEDENCE_REPRODUCED_PASS')
-          PY
+            caddy validate --config /work/direct-candidate.Caddyfile --adapter caddyfile
+          sed -E 's/^([[:space:]]*)redir \/ \/webui\/ 302/\1redir @complex /webui\/ 302/' \
+            /tmp/p3-caddy/direct-redirect.Caddyfile \
+            >/tmp/p3-caddy/unknown-redirect.Caddyfile
+          if python3 /tmp/p3-caddy/make.py \
+               /tmp/p3-caddy/unknown-redirect.Caddyfile \
+               /tmp/p3-caddy/should-not-exist.Caddyfile; then
+            echo P3_2_UNVERIFIED_REDIRECT_WAS_ALLOWED
+            exit 1
+          fi
+          echo P3_2_ONLY_EXACT_MATURE_CADDY_REDIRECT_ADAPTER_PASS
 
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
@@ -192,7 +194,7 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
             -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/)" = 502
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
-            -H 'Host: voice.cncloudx.com' http://127.0.0.1:19091/)" = 200
+            -H 'Host: voice.cncloudx.com' http://127.0.0.1:19091/)" = 302
           # Prove Caddy 2.11.7 can perform admin-off config-file reload with
           # the OFFICIAL SIGUSR1 path (no 127.0.0.1:2019 admin API).
           cp /tmp/p3-caddy/candidate.Caddyfile /tmp/p3-caddy/candidate.saved
@@ -200,8 +202,8 @@ jobs:
           docker kill --signal=SIGUSR1 p3-native-caddy >/dev/null
           recovered=0
           for i in $(seq 1 15); do
-            if [ "$(curl -sS --max-time 3 -o /tmp/p3-caddy/response -w '%{http_code}'               -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 200 ] &&
-              grep -Fq 'legacy root' /tmp/p3-caddy/response; then recovered=1; break; fi
+            if [ "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' \
+              -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 302 ]; then recovered=1; break; fi
             sleep 1
           done
           [ "$recovered" = 1 ]
