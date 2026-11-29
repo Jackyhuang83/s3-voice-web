@@ -66,3 +66,19 @@ Full roadmap remains P0 source audit 20% (2 PR), P1 official Docker security/fea
 - Reviewable configuration-only GitHub PR and Compose CI, no custom automation daemon, publish script or existing container restart.
 
 Rollback of the **isolated pilot only** is native Docker Compose `down` on its own project; do not use `down -v` against production or change other Docker projects. The existing stable website remains available regardless of pilot failure.
+
+## P2-2-R3 Swap-aware isolated pilot, 2026-11-29 — plan amendment BEFORE edits
+
+The owner's real Debian VPS returned `PILOT_BLOCKED: NEED_3_GIB_AVAILABLE_RAM` from the first read-only preflight. They expressly allow using existing virtual memory (Linux Swap) instead of treating 3 GiB of instantly available physical RAM as an inflexible prerequisite. The previous 3 GiB gate was a local safety policy, NOT a published Open WebUI minimum. Docker upstream clarifies Swap is slower than RAM and `memswap_limit` is the **total RAM + Swap cap** when `mem_limit` is configured: https://docs.docker.com/reference/compose-file/container-spec/ . Open WebUI's own performance guide documents 1–2 GB container memory profiles: https://docs.openwebui.com/troubleshooting/performance/ . No invented claim that Swap gives the same responsiveness as RAM.
+
+**GDGS P2-2** has 20% reserved for actual VPS production acceptance, still blocked. This is the fifth and final P2 pull request (count P2-1, v0.13.5 security refresh, native search/image acceptance, one-login pilot, and this change), **zero additional completion weight**. Avoid more PR fragmentation. Changes limited to the existing *operator runbook* and the **official Docker Compose pilot override**: no custom search, voice, image, model bridge, service monitor or new runtime packages.
+
+Prerequisite gates:
+- Fast path: 3 GiB MemAvailable (existing standard).
+- Swap-assisted path: at least 1.25 GiB MemAvailable and 768 MiB SwapFree, with combined amount >=2.25 GiB, supported kernel cgroup v2 swap controller, and 10 GiB Docker filesystem free. This is a conservative *pilot admission* policy, not proof of sustained usability.
+- Keep Docker `mem_limit: 2g`, add `memswap_limit: 2500m` (500 MiB maximum container Swap by Docker semantics), and keep `pids_limit: 512`, local-only `127.0.0.1:18081`, no Cloudflare/Caddy/XiaoZhi changes.
+- Automatic rollback of **only newly created pilot container** when health, authorized registry pull, post-start MemAvailable (<768 MiB), post-start SwapFree decrease (>256 MiB), or preexisting running-container IDs check fails. Never `down -v`; preserve stable sites and existing named volumes.
+- Reuse the existing single-login script: user only enters the model API Key locally, never sends it in chat; fail before image pull when resources/cgroups inadequate; no Swap creation, no sysctl changes, no forced OOM bypass, no bypass of repo SHA verification.
+- CI must check the actual Docker Compose merging of resource limits, login script Bash syntax and declarative thresholds. Verify pin SHA and status values. User needs only run **one revised command**; prior attempt STOP was before side effects.
+
+This is still an isolated pilot. Memory/swap guards and a successful `/health` do not prove real LLM replies, current-news citations, vision, browser voice, Cloudflare Access identity or production cutover. Those acceptance conditions remain distinct.
