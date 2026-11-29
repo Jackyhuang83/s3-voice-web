@@ -80,6 +80,8 @@ jobs:
           bash -n deploy/openwebui/one-shot-existing-domain-cutover.sh
           bash -n deploy/openwebui/one-shot-existing-domain-rollback.sh
           bash -n deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          bash -n deploy/openwebui/read-only-caddy-route-priority.sh
+          ! grep -Eq '^[[:space:]]*(docker (kill|restart|stop|rm|cp|network (connect|disconnect))|caddy reload|systemctl)' deploy/openwebui/read-only-caddy-route-priority.sh
           # The diagnostic can only inspect; NEVER signal/restart/change Docker networks.
           ! grep -Eq '^[[:space:]]*(docker (kill|restart|stop|rm|cp|network (connect|disconnect))|caddy reload|docker compose|systemctl)' \
             deploy/openwebui/read-only-cutover-failure-diagnostic.sh
@@ -108,6 +110,50 @@ jobs:
           Path('/tmp/p3-caddy/make.py').write_text(part)
           PY
           python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
+          # Regression for the REAL legacy site which used / -> /webui/.
+          # A top-level Caddy redir is sorted BEFORE a new handle matcher,
+          # so validating syntax alone does not establish that new / is served.
+          cat >/tmp/p3-caddy/legacy-redirect.Caddyfile <<'CADDY'
+          {
+            admin off
+          }
+          :8080 {
+            @legacy_root path /
+            redir @legacy_root /webui/ 302
+            handle_path /webui/* {
+              respond "legacy" 200
+            }
+            handle {
+              respond "legacy root" 200
+            }
+          }
+          CADDY
+          python3 /tmp/p3-caddy/make.py \
+            /tmp/p3-caddy/legacy-redirect.Caddyfile \
+            /tmp/p3-caddy/legacy-with-pilot.Caddyfile
+          docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy adapt --config /work/legacy-with-pilot.Caddyfile --adapter caddyfile \
+            >/tmp/p3-caddy/legacy-with-pilot.json
+          python3 - <<'PY'
+          import json
+          data=json.load(open('/tmp/p3-caddy/legacy-with-pilot.json'))
+          handlers=[]
+          def walk(routes):
+              for r in routes:
+                  for h in r.get('handle',[]):
+                      if h.get('handler') in ('static_response','reverse_proxy'):
+                          handlers.append(h)
+                      walk(h.get('routes',[]))
+          for srv in data['apps']['http']['servers'].values(): walk(srv['routes'])
+          redir=min(i for i,h in enumerate(handlers) if h.get('handler')=='static_response'
+                    and str(h.get('status_code'))=='302')
+          pilot=min(i for i,h in enumerate(handlers) if h.get('handler')=='reverse_proxy'
+                    and any('s3-voice-openwebui-pilot:8080' in str(u.get('dial',''))
+                            for u in h.get('upstreams',[])))
+          assert redir < pilot
+          print('P3_2_REAL_STYLE_ROOT_REDIR_PRECEDENCE_REPRODUCED_PASS')
+          PY
+
           docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
             caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
           docker run -d --name p3-native-caddy --read-only \
