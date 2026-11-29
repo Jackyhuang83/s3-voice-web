@@ -95,7 +95,7 @@ if not markers:
 patterns=[
 ('DDGS_OR_PROVIDER_RATE_LIMIT',r'RateLimitException|Too Many Requests|HTTP[^\n]*429|status[^\n]*429'),
 ('DDGS_OR_PROVIDER_FORBIDDEN',r'Forbidden|HTTP[^\n]*403|status[^\n]*403|captcha'),
-('DDGS_NO_RESULTS',r'No results found(?: from web search)?\\.?|No search results found|DDGSException'),
+('DDGS_NO_RESULTS',r'No results found(?: from web search)?\.?|No search results found|DDGSException'),
 ('DDGS_OR_PROVIDER_TIMEOUT',r'TimeoutError|ReadTimeout|ConnectTimeout|timed out|TimeoutException'),
 ('DDGS_OR_PROVIDER_NETWORK',r'ConnectError|ConnectionError|ProxyError|NameResolutionError|Temporary failure in name resolution|Network is unreachable|SSLError'),
 ('DDGS_RESULT_FORMAT',r'KeyError|TypeError|AttributeError|JSONDecodeError|IndexError'),
