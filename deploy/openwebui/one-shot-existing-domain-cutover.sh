@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# P3-2. Official Docker network connect + Caddy validate/reload only.
+# P3-2. Official Docker networking + Caddy >=2.11.0 SIGUSR1 config-file reload.
+# No admin API required; fail closed if Caddy process/version cannot be proven.
 # Preserve existing Cloudflare hostname, Access, Tunnel, 4B and legacy /webui/.
 set -Eeuo pipefail
 umask 077
@@ -52,20 +53,31 @@ cp -p "$SRC" "$B/original.Caddyfile"
 chmod 600 "$B/original.Caddyfile"
 docker cp "$G:/etc/caddy/Caddyfile" "$B/inside.Caddyfile" >/dev/null
 cmp -s "$B/original.Caddyfile" "$B/inside.Caddyfile" || fail CADDY_MOUNT_DRIFT
-docker exec "$G" sh -c 'wget -qO- http://127.0.0.1:2019/config/' >"$B/active.json" ||
-fail CADDY_ADMIN_UNAVAILABLE
-docker exec "$G" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile \
-  >"$B/adapted.json" 2>/dev/null || fail CADDY_ADAPT_FAILED
-python3 - "$B/active.json" "$B/adapted.json" <<'PY'
-import json,sys
-from pathlib import Path
-try:
-    a=json.loads(Path(sys.argv[1]).read_text())
-    b=json.loads(Path(sys.argv[2]).read_text())
-    assert a==b
-except (ValueError,AssertionError):
-    raise SystemExit("PILOT_BLOCKED_CADDY_ACTIVE_CONFIG_DIFFERS_FROM_FILE")
+# Since Caddy's admin API is not listening, use its OFFICIAL >=2.11
+# signal-based config reload (not the admin-API-dependent "caddy reload").
+# Signals are permitted ONLY if Caddy was started with "caddy run"
+# from this exact bind-mounted Caddyfile, without "--resume".
+v="$(docker exec "$G" caddy version)" || fail CADDY_VERSION_UNAVAILABLE
+python3 - "$v" <<'PY' || fail CADDY_SIGUSR1_VERSION_UNSUPPORTED
+import re,sys
+m=re.search(r'v(\d+)\.(\d+)\.(\d+)',sys.argv[1])
+assert m and tuple(map(int,m.groups())) >= (2,11,0)
 PY
+case "$(docker inspect "$G" --format '{{.Path}}')" in
+  caddy|/usr/bin/caddy|/usr/local/bin/caddy) ;;
+  *) fail CADDY_ENTRYPOINT_UNSUPPORTED ;;
+esac
+docker inspect "$G" --format '{{json .Args}}' |
+python3 -c 'import json,sys
+args=json.load(sys.stdin)
+assert args and args[0]=="run" and "--resume" not in args
+assert (("--config" in args and args[args.index("--config")+1:args.index("--config")+2]==["/etc/caddy/Caddyfile"]) or "--config=/etc/caddy/Caddyfile" in args)
+assert not any(arg.startswith("--adapter=") and arg!="--adapter=caddyfile" for arg in args)
+assert ("--adapter" not in args or args[args.index("--adapter")+1:args.index("--adapter")+2]==["caddyfile"])
+' || fail CADDY_NOT_STARTED_WITH_EXACT_CADDYFILE
+docker exec "$G" sh -c 'test "$(cat /proc/1/comm)" = caddy' ||
+  fail CADDY_NOT_CONTAINER_PID1
+echo PILOT_OFFICIAL_CADDY_SIGUSR1_PREFLIGHT_PASS
 python3 - "$B/original.Caddyfile" "$B/candidate.Caddyfile" <<'PY'
 import re,sys
 from pathlib import Path
@@ -107,11 +119,27 @@ with open(sys.argv[1],"r+b",buffering=0) as f:
     f.seek(0);f.write(data);f.truncate();os.fsync(f.fileno())
 PY
     fi
+    local restored=1
     if [ "$RELOADED" = 1 ]; then
-      docker exec "$G" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
-        echo PILOT_CADDY_ROLLBACK_FAILED >&2
+      if ! docker kill --signal=SIGUSR1 "$G" >/dev/null; then
+        restored=0
+        echo PILOT_CADDY_ROLLBACK_SIGNAL_FAILED >&2
+      else
+        # Verify that the OLD Caddy root handler is back before detaching pilot.
+        restored=0
+        for i in $(seq 1 15); do
+          prev_status="$(curl -sS --max-time 5 -H "Host: $H" -o "$B/rollback-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
+          if [ "$prev_status" = "$oldroot" ]; then
+            # A preserved legacy /webui/ status is also required.
+            oldcheck="$(curl -sS --max-time 5 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/" 2>/dev/null || true)"
+            if [ "$oldcheck" = "$old" ]; then restored=1; break; fi
+          fi
+          sleep 1
+        done
+        [ "$restored" = 1 ] || echo PILOT_CADDY_ROLLBACK_UNCONFIRMED_KEEP_NETWORK >&2
+      fi
     fi
-    if [ "$ATTACHED" = 1 ]; then
+    if [ "$ATTACHED" = 1 ] && [ "$restored" = 1 ]; then
       docker network disconnect "$N" "$P" >/dev/null 2>&1 || echo PILOT_NETWORK_ROLLBACK_FAILED >&2
     fi
     echo PILOT_CUTOVER_NOT_ACCEPTED_ROLLBACK_ATTEMPTED >&2
@@ -141,24 +169,12 @@ old="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http
 fail OLD_WEBUI_ORIGIN_UNREACHABLE
 case "$old" in 200|301|302|303|307|308) ;; *) fail OLD_WEBUI_ORIGIN_ERROR ;; esac
 
-RELOADED=1
-docker exec "$G" caddy reload --config /tmp/p3-2-candidate.Caddyfile --adapter caddyfile >/dev/null ||
-fail NATIVE_CADDY_RELOAD_FAILED
-status="$(curl -sS --max-time 20 -H "Host: $H" -o "$B/new-root.html" -w '%{http_code}' "http://$IP:8080/")" ||
-fail NEW_ROOT_UPSTREAM_UNREACHABLE
-[ "$status" = 200 ] || fail NEW_ROOT_STATUS
-grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html" || fail NEW_ROOT_CONTENT
-newold="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
-fail OLD_WEBUI_LOST
-[ "$old" = "$newold" ] || fail OLD_WEBUI_CHANGED
-for path in / /_app/immutable/ /api/v1/auths/signin /webui/; do
-  access_check "$path" || fail ACCESS_POST_CUTOVER
-done
-[ "$BEFORE" = "$(docker ps --format '{{.Names}}:{{.ID}}' | sort)" ] || fail DOCKER_RUNNING_SET_CHANGED
-[ "$STABLE" = "$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$G" "$T")" ] ||
-fail GATEWAY_OR_TUNNEL_RESTARTED
+# Record original root before changes; do not require a particular old status.
+oldroot="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/")" ||
+fail ORIGINAL_ROOT_ORIGIN_UNREACHABLE
 
-# Persist already-validated config to existing bind mount, preserving its inode.
+# The file must be written BEFORE sending SIGUSR1; Caddy rereads its
+# original --config path (not a separate temporary candidate).
 cmp -s "$SRC" "$B/original.Caddyfile" || fail CADDY_HOST_SOURCE_CONCURRENT_EDIT
 WRITTEN=1
 python3 - "$SRC" "$B/candidate.Caddyfile" <<'PY'
@@ -171,6 +187,26 @@ docker cp "$G:/etc/caddy/Caddyfile" "$B/mounted-after.Caddyfile" >/dev/null
 cmp -s "$B/candidate.Caddyfile" "$B/mounted-after.Caddyfile" || fail CADDY_PERSISTENCE_DIFFERS
 docker exec "$G" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null ||
 fail PERSISTENT_CONFIG_INVALID
+
+RELOADED=1
+docker kill --signal=SIGUSR1 "$G" >/dev/null || fail CADDY_SIGNAL_RELOAD_FAILED
+status=0
+for i in $(seq 1 15); do
+  status="$(curl -sS --max-time 6 -H "Host: $H" -o "$B/new-root.html" -w '%{http_code}' "http://$IP:8080/" 2>/dev/null || true)"
+  if [ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html"; then break; fi
+  sleep 1
+done
+[ "$status" = 200 ] && grep -Eiq 'Open WebUI|/_app/immutable/' "$B/new-root.html" ||
+fail SIGNAL_RELOAD_IGNORED_OR_NEW_ROOT_UNHEALTHY
+newold="$(curl -sS --max-time 15 -H "Host: $H" -o /dev/null -w '%{http_code}' "http://$IP:8080/webui/")" ||
+fail OLD_WEBUI_LOST
+[ "$old" = "$newold" ] || fail OLD_WEBUI_CHANGED
+for path in / /_app/immutable/ /api/v1/auths/signin /webui/; do
+  access_check "$path" || fail ACCESS_POST_CUTOVER
+done
+[ "$BEFORE" = "$(docker ps --format '{{.Names}}:{{.ID}}' | sort)" ] || fail DOCKER_RUNNING_SET_CHANGED
+[ "$STABLE" = "$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$G" "$T")" ] ||
+fail GATEWAY_OR_TUNNEL_RESTARTED
 rm -f "$B/new-root.html" "$B/inside.Caddyfile" "$B/mounted-after.Caddyfile"
 COMPLETE=1
 echo PILOT_EXISTING_HOSTNAME_ACCESS_REUSED_PASS
