@@ -136,73 +136,31 @@ PY
 ## Last go/no-go gates for P3-2
 
 1. **Provider actual content and vision — PASSED on VPS**: PILOT_REAL_TEXT_PASS and PILOT_REAL_VISION_PASS from one real run of upstream official Responses API through Open WebUI. Both were confirmed by the user's actual shell output; no more repeated model/vision probes are needed.
-2. **End-to-end current-news chat**: Open the official interface through an independently protected HTTPS staging route, choose one of the actual discovered model IDs, enable Web Search in the model and in the chat, ask a dated question and verify that the answer contains real source links. DDGS 3 backend results alone are insufficient. If built-in Native search tool calling fails, evaluate upstream-supported Legacy mode; do not write a custom engine.
-3. **iPhone Safari audio**: On protected HTTPS staging, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
-4. **Security + cutover**: Preserve Cloudflare Access owner-only auth. Before changing any existing webvoice route, create and test an independent owner-only staging hostname, verify anonymous requests rejected and rollback to old origin, then route only after 1–3 pass and owner authorizes. Check existing Docker container IDs and resource health before and after. Do not publish the new pilot's loopback port or weaken Access.
+2. **End-to-end current-news chat**: Open the official interface through the existing HTTPS hostname after security and gateway preflight, choose one of the actual discovered model IDs, enable Web Search in the model and in the chat, ask a dated question and verify that the answer contains real source links. DDGS 3 backend results alone are insufficient. If built-in Native search tool calling fails, evaluate upstream-supported Legacy mode; do not write a custom engine.
+3. **iPhone Safari audio**: On existing Access-protected HTTPS hostname, verify mobile microphone permission, transcription, reply audible through browser, no recurring disconnect; browser audio remains independent of the 4B/XiaoZhi WS/Opus path.
+4. **Security + cutover**: Preserve existing Cloudflare Access, Tunnel and owner-only auth with **no new Cloudflare setup**. Prove existing hostname root access protection, archive existing gateway route, and preserve old `/webui/` URL; only then consider reversible VPS gateway root route switch with explicit pre/post checks and rollback. Check Docker container IDs and resource health. Do not publish a port or weaken Access.
 
-## Safe HTTPS staging topology — source review, not yet implemented
+## P3-2 routing plan revision — reuse existing HTTPS hostname and Cloudflare Access
 
-Existing public `webvoice.cncloudx.com` reaches the stable old UI through the existing **`s3-voice-ai` Cloudflare Tunnel** and `s3-voice-webui-gateway:8080`; XiaoZhi hardware stays on `voice.cncloudx.com`. Those two production hostnames and their Cloudflare Access/Tunnel routes MUST remain unchanged. For testing, propose a new hostname `webvoice-pilot.cncloudx.com` only after confirming it is unassigned.
+**Owner directive (2026-11-29): DO NOT make the owner create another Cloudflare application, hostname, tunnel, DNS record or Access policy.** The proposed `webvoice-pilot.cncloudx.com` staging hostname is **withdrawn**. Stay inside the existing `https://webvoice.cncloudx.com` Cloudflare Tunnel, Access policy and established VPS gateway; keep `voice.cncloudx.com` and all 4B services untouched. This is a routing-plan revision within the same P3-2 PR; no new PR and no claim of completed production cutover.
 
-Cloudflare official published-application documentation permits adding a *separate hostname* to an existing Tunnel. Configure a separate Cloudflare Access **Self-hosted** application for the staging hostname with owner-only allowlist and email One-Time PIN **BEFORE** publishing a hostname route; do not weaken Access or inadvertently publish an unprotected instance.
+Present old website public path (verified in `docs/PRODUCTION-EDGE-ACCEPTANCE.md`): `https://webvoice.cncloudx.com/webui/`. Do not assume the official upstream Open WebUI works under that legacy path: absolute `/_app/`, `/api/`, `/ws/` and authentication routes require proper reverse-proxy handling, and speculative URL prefix rewrites would be a custom brittle adapter. **Preferred design**: use existing `webvoice.cncloudx.com` root `/` for unmodified Open WebUI behind existing local gateway, preserving `/webui/` and all old `/webui/api/` routes for fallback if the current gateway configuration allows it. No new public Cloudflare route.
 
-The new pilot currently binds **host loopback** `127.0.0.1:18081` and its Docker project is isolated (`s3-voice-openwebui-pilot_pilot`). **Crucial Docker boundary**: if `s3-voice-ai-tunnel` is a Docker container (previous logs show that it is), its `localhost` refers to the tunnel container, NOT host `127.0.0.1`; Cloudflare Service URL `http://localhost:18081` is therefore NOT justified. Likewise the pilot's `open-webui` container name is not automatically reachable from the existing Tunnel's Docker network. First confirm the two containers' actual Docker network names and the specific tunnel connectivity **read-only**. Only then define an isolated network-only bridge/sidecar route using supported Docker networks and unmodified official Open WebUI, with no changes to existing gateway/tunnel/4B containers. Never attach an unprotected external host port or replace the old production route.
+**Security-critical prerequisite:** Verify that **the existing Cloudflare Access self-hosted application covers `https://webvoice.cncloudx.com/` (root), not only `/webui/`**. A successful Access login protecting `/webui/` does not establish coverage of the root. Anonymous remote `GET /` must be blocked or redirect to Access before any root routing. If root is not covered, STOP; never expose Open WebUI unauthenticated or silently change Access policy. The owner specifically doesn't want Cloudflare dashboard work, so alternative is to continue using the old UI until a secure supported route is found.
 
-## Docker network inspection — real VPS user evidence (2026-11-29)
+Network boundary from actual `docker inspect`: tunnel `s3-voice-ai-tunnel` uses `s3-voice-ai-edge_front`; old `s3-voice-webui-gateway` has edge_front + default; new pilot `s3-voice-openwebui-pilot-open-webui-1` lives only in `s3-voice-openwebui-pilot_pilot`. Connecting **only the new pilot** to the existing edge network with a unique alias `s3-voice-openwebui-pilot` is supported by Docker. Existing Docker container IDs, networks, route, domain, Access policy and 4B should not change in this preparation step. Use the same existing gateway to reverse-proxy the new app, not a bespoke proxy server; do not create a public host port. Network connection doesn't change the currently live gateway route by itself.
 
-Exact `docker inspect` output:
+**Do not ship a guessed gateway config**: repository only contains the official Open WebUI pilot Compose, not the live `s3-voice-webui-gateway` Caddy route tree. Before any production route write, inspect and archive the real gateway mounted configuration and current route handling, then validate a candidate with the installed webserver's *official* validation command. Test both `/` and legacy `/webui/` using the actual gateway route in isolation; make all gateway changes atomic/reversible, preserve original bytes, fail closed and roll back immediately if old URL/Access or pilot health checks fail. Do not restart/replace tunnel or 4B; do not announce cutover as PASS before real Safari verification.
+
+Cloudflare is **reused**, not configured: no new application, published hostname, DNS record or Access policy; no Cloudflare dashboard steps required if root is already Access-protected. Source-backed official functionality to accept after safe root routing: model text and vision PASS already; authenticated search with citations and mobile Safari voice remain pending. Under the current constraints, P3-2 remains 0/20% and project 80%.
+
+## Read-only Docker network evidence (2026-11-29)
 
 | Container | NetworkMode | Attached Docker networks |
 | --- | --- | --- |
 | `s3-voice-ai-tunnel` | `s3-voice-ai-edge_front` | `s3-voice-ai-edge_front` |
 | `s3-voice-webui-gateway` | `s3-voice-ai_default` | `s3-voice-ai-edge_front`, `s3-voice-ai_default` |
 | `s3-voice-openwebui-pilot-open-webui-1` | `s3-voice-openwebui-pilot_pilot` | `s3-voice-openwebui-pilot_pilot` |
-
-Docker native `network connect --alias` is sufficient to make the pilot reachable through the already existing Tunnel network, with no new proxy process, no public host port, and no modification/restart of tunnel, old WebUI Gateway or 4B container. Give the pilot a distinct alias `s3-voice-openwebui-pilot`. The **origin Service URL** for a new *separate* Cloudflare published application route can then be `http://s3-voice-openwebui-pilot:8080`, NOT `http://localhost:18081`.
-
-### Pilot-only, reversible network preparation
-
-Only after checking the pilot and Tunnel are both running, Docker network `s3-voice-ai-edge_front` exists, and the original pilot network is present (an existing connection without the expected alias will fail safely rather than be modified):
-
-```bash
-set -Eeuo pipefail
-PILOT=s3-voice-openwebui-pilot-open-webui-1
-TUNNEL=s3-voice-ai-tunnel
-EDGE=s3-voice-ai-edge_front
-ALIAS=s3-voice-openwebui-pilot
-[ "$(docker inspect -f '{{.State.Running}}' "$PILOT")" = true ]
-[ "$(docker inspect -f '{{.State.Running}}' "$TUNNEL")" = true ]
-[ "$(docker inspect -f '{{.State.Running}}' s3-voice-webui-gateway)" = true ]
-BEFORE="$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$TUNNEL" s3-voice-webui-gateway)"
-docker network inspect "$EDGE" >/dev/null
-docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d'
-docker inspect "$TUNNEL" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-ai-edge_front" in d'
-if docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if "s3-voice-ai-edge_front" in d else 1)'; then
-  echo PILOT_ALREADY_EDGE_ATTACHED
-else
-  # Negative gateway priority prevents the added edge network from replacing the pilot's outgoing default route.
-  docker network connect --gw-priority=-1 --alias "$ALIAS" "$EDGE" "$PILOT"
-fi
-docker inspect "$PILOT" --format '{{json .NetworkSettings.Networks}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "s3-voice-openwebui-pilot_pilot" in d; assert "s3-voice-ai-edge_front" in d; assert "s3-voice-openwebui-pilot" in (d["s3-voice-ai-edge_front"].get("Aliases") or [])'
-curl -fsS --max-time 15 http://127.0.0.1:18081/health >/dev/null
-AFTER="$(docker inspect -f '{{.Id}}:{{.RestartCount}}' "$TUNNEL" s3-voice-webui-gateway)"
-[ "$BEFORE" = "$AFTER" ] || { echo PILOT_STABLE_CONTAINER_CHANGED; exit 1; }
-echo PILOT_EDGE_NETWORK_ALIAS_READY_PASS
-echo PILOT_EXISTING_TUNNEL_GATEWAY_PRESERVED_PASS
-echo PILOT_4B_NOT_MODIFIED
-```
-
-If the Docker CLI/daemon reports `unknown flag: --gw-priority`, **stop** and inspect the installed Docker version; do not blindly rerun with changed gateway behavior. Do not change tunnel networks. This manual connection to the pilot is ephemeral relative to later `docker compose up --force-recreate`; before any restart/recreation, move network attachment to a declarative external-network Compose override and verify it in CI, preserving the existing pilot network. Until such an override is deployed, do not re-create the pilot container.
-
-To undo **the newly added pilot-only network membership**, if staging is unused or the hostname has already been removed from Tunnel:
-
-```bash
-docker network disconnect s3-voice-ai-edge_front s3-voice-openwebui-pilot-open-webui-1
-```
-
-Cloudflare safety sequence: (1) confirm `webvoice-pilot.cncloudx.com` is unused; (2) create an **Access Self-hosted application for that exact hostname with Allow Emails = owner email**, session 24h, One-time PIN login, no bypass; (3) on existing remotely managed `s3-voice-ai` tunnel add a **new hostname** published application route `webvoice-pilot.cncloudx.com` → `http://s3-voice-openwebui-pilot:8080`, ensuring **Protect with Access** is enabled if offered; (4) confirm access denied when anonymous and allowed with owner's OTP, then Safari/voice/current-news citations. If the tunnel is locally managed, stop rather than assuming dashboard route edits apply.
-
-Staging gates: Access deny when unauthenticated; valid owner OTP; independent Open WebUI admin login; sourced current-news chat through official DDGS; iPhone Safari mic/speech playback under HTTPS; current old `webvoice.cncloudx.com/webui/` and 4B `voice.cncloudx.com` remain reachable. A staged route creation is a Cloudflare configuration change; it is **NOT** authorized or executed by this GitHub-only PR. Retain one-click reversible route restoration plan before any final production cutover. See [Cloudflare Tunnel routes](https://developers.cloudflare.com/cloudflare-one/networks/routes/add-routes/) and [Access self-hosted apps](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
 
 **Acceptance status:** P0 100%, P1 100%, P2 100%, P3 not complete (P3-2 20% remains unearned until real HTTPS+voice+Cloudflare cutover). Overall 80%. Official CI checks passed on the earlier PR #18 head; recheck on this updated commit before any merge. Source/CI success never counts as live Safari/Cloudflare verification.
 
