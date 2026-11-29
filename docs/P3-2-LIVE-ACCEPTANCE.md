@@ -1,5 +1,20 @@
 # P3-2 official Open WebUI live acceptance — 2026-11-29
 
+## 2026-11-29: first successful cited web-search chat (observed by owner)
+
+After the official Open WebUI admin DDGS Backend Auto suggestion, the owner reported that a normal chat displayed **"检索到 8 个引用来源"** (8 retrieved citation sources) and named **rollcall.com**, **govinfo.gov**, and **whitehouse.gov**. The previous `[ERROR: Something went wrong while searching the web.]` did **not** appear in this reported result. The model said the eight retrieved summaries did not verify the specifically requested public activities of Donald Trump on 2026-11-28 and declined to fabricate a dated schedule.
+
+**Acceptance separation:**
+- Web Search invocation: **PASS (real browser observation)**.
+- Search backend returning multiple results and showing source provenance to the chat: **PASS (8 references displayed, observed)**.
+- Correctly handling insufficient evidence: **PASS for this specific answer's abstention**; this is not evidence of actual events.
+- Specific 2026-11-28 news corroboration and direct per-article clickable URL inspection: **NOT PROVEN** by the excerpt. Do not invent event descriptions or URLs or assert full source verification.
+- Change attribution: the success followed an Auto-backend recommendation; the actual persisted DB setting was **not independently re-read** after the UI save. Do not assert causation or a universal DuckDuckGo fix.
+- Safari voice: **UNCHANGED, still pending**.
+
+Keep the successful official DDGS configuration and the established Legacy chat search path. Do **not** add search wrappers, change model provider, modify Cloudflare/Caddy, or initiate further VPS probes solely to improve a now working cited-search UI. The exact-event news result is a retrieval relevance and fact-verification limitation, not evidence that the search mechanism still fails.
+
+
 ## 2026-11-29: four real web-search backend failures; pinned DDGS provider is risk
 
 Owner's existing read-only output:
