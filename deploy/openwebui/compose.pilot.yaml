@@ -1,0 +1,6 @@
+# Isolated local VPS acceptance only. Not a public Cloudflare/Caddy route.
+# Uses exactly the base upstream image/service/volume unchanged.
+services:
+  open-webui:
+    ports:
+      - "127.0.0.1:18081:8080"
