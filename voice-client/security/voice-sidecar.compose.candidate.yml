@@ -28,13 +28,16 @@ services:
       XDG_CONFIG_HOME: /config
       XDG_DATA_HOME: /data
       VOICE_LISTEN_ADDR: ":8080"
-      VOICE_AUTH_UPSTREAM: "s3-voice-webui-auth:19011"
-      VOICE_WS_UPSTREAM: "s3-voice-ai-server:8000"
+      # Fail closed until current Docker DNS endpoints are independently verified.
+      VOICE_AUTH_UPSTREAM: "${VOICE_AUTH_UPSTREAM:?verified existing Auth DNS:port required}"
+      VOICE_WS_UPSTREAM: "${VOICE_WS_UPSTREAM:?verified existing XiaoZhi WS DNS:port required}"
       VOICE_STATIC_ROOT: "/srv/voice"
-    # Existing private gateway env supplies S3_WEBUI_GATE_SECRET to native Caddy
-    # env substitution. No new cookie/authentication/credential component.
+    # Verify this is the SAME existing secret source used by the current
+    # edge gateway; never assume a historical env-file path or duplicate keys.
+    # Caddy native environment substitution consumes S3_WEBUI_GATE_SECRET.
+    # No new cookie, login, session or authorization component.
     env_file:
-      - /opt/s3-voice-webui/private/gateway.env
+      - ${VOICE_AUTH_ENV_FILE:?verified existing private gateway-secret env file required}
     volumes:
       - ./voice-sidecar-candidate.Caddyfile:/etc/caddy/Caddyfile:ro
       - ${VOICE_STATIC_DIST:?required verified built voice-client dist}:/srv/voice:ro
@@ -49,7 +52,7 @@ services:
 networks:
   existing_front:
     external: true
-    name: s3-voice-ai-edge_front
+    name: ${VOICE_FRONT_NETWORK:?verified existing front Docker network required}
   existing_a03:
     external: true
-    name: s3-voice-ai_default
+    name: ${VOICE_A03_NETWORK:?verified existing A03 Docker network required}
