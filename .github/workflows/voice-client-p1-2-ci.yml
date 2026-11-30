@@ -282,7 +282,7 @@ jobs:
             >/tmp/s3voice-p21-auth-result.html 2>/tmp/s3voice-p21-auth-stderr.log
           if ! grep -Fq 'VOICE_P2_1_OWNER_LOGIN_UI_FAIL_CLOSED_CHROME_PASS' /tmp/s3voice-p21-auth-result.html; then
             echo VOICE_P2_1_OWNER_LOGIN_CHROME_GATE_NOT_ACCEPTED
-            grep -Eo 'VOICE_P2_1_OWNER_LOGIN_UI_(FAIL|PENDING)[^<]*' /tmp/s3voice-p21-auth-result.html | tail -n 4 || true
+            grep -Eo 'VOICE_P2_1_OWNER_LOGIN_UI_(FAIL|PENDING|STAGE)[^<]*' /tmp/s3voice-p21-auth-result.html | tail -n 4 || true
             exit 1
           fi
           echo VOICE_P2_1_EXISTING_OWNER_LOGIN_CHROME_GATE_PASS
