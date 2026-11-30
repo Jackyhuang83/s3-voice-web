@@ -63,9 +63,22 @@ class SimulatedXiaoZhiSocket {
 window.WebSocket=SimulatedXiaoZhiSocket;
 await import('./src/voice-ui.mjs');
 
+// Chromium virtual time advances timers before an asynchronous OS microphone
+// permission/open request is necessarily fulfilled. Wait for the actual native
+// AudioWorklet + WS hello state; only then measure complete simulated turns.
+const until = predicate => new Promise(resolve => {
+  if (predicate()) return resolve();
+  const observer = new MutationObserver(() => {
+    if (predicate()) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.body, {subtree:true,attributes:true,childList:true,characterData:true});
+});
 const btn=document.getElementById('callToggle');
 btn.click();
-await new Promise(resolve=>setTimeout(resolve,6500));
+await until(()=>document.documentElement.dataset.phase==='listening');
+await until(()=>rounds===2 &&
+  document.querySelectorAll('#conversation .message.assistant').length===2 &&
+  document.documentElement.dataset.phase==='listening');
 const items=document.querySelectorAll('#conversation .message');
 const phase=document.documentElement.dataset.phase;
 const validConversation=items.length===4 &&
@@ -75,7 +88,8 @@ const replayOK=rounds===2 && binaryFrames>=10 &&
   phase==='listening' && tokenFree && privateRoute &&
   [...activeSockets].every(x=>x.url.indexOf('?')<0);
 btn.click();
-await new Promise(resolve=>setTimeout(resolve,250));
+await until(()=>document.documentElement.dataset.phase==='idle');
+await Promise.resolve();
 const ended=document.documentElement.dataset.phase==='idle' &&
   btn.getAttribute('aria-pressed')==='false' &&
   activeSockets.every(ws=>ws.closed);
