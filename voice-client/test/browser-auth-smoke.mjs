@@ -50,21 +50,26 @@ const logout=document.querySelector('#ownerLogout');
 await wait(()=>sessions>0 &&
   document.querySelector('#ownerAuthStatus').textContent.includes('语音服务需要独立验证') &&
   !password.disabled && panel.hidden===false);
+result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_STAGE_INITIAL';
 const initiallyBlocked = call.disabled && micAttempts === 0;
 password.value = 'CI_INCORRECT';
 form.requestSubmit();
 await wait(()=>document.querySelector('#ownerAuthStatus').textContent.includes('验证失败'));
+result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_STAGE_REJECTED';
 const invalidBlocked = call.disabled && micAttempts===0 && password.value==='';
 
 password.value='CI_OWNER_ONLY_SYNTHETIC';
 form.requestSubmit();
 await wait(()=>panel.hidden && call.disabled===false);
+result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_STAGE_AUTHORIZED';
 const existingLoginGranted = micAttempts===0 && password.value==='';
 call.click();
 await wait(()=>micAttempts>0);
+result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_STAGE_MIC';
 const attemptedOnlyAfterLogin = micAttempts === 1;
 logout.click();
 await wait(()=>panel.hidden===false && call.disabled);
+result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_STAGE_LOGOUT';
 const revoked = authorized===false && call.disabled;
 result.textContent = [
   initiallyBlocked,invalidBlocked,existingLoginGranted,attemptedOnlyAfterLogin,revoked
