@@ -23,8 +23,8 @@ jobs:
           # Only the NEW self-contained XiaoZhi voice-client is allowed JS,
           # never a fork/replacement of the existing official Open WebUI.
           # Keep the legacy homemade WebUI/server paths and all secrets forbidden.
-          # Single test-only Python file is allowed by exact path; production backend code remains forbidden.
-          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)$' | grep -Ev '^(voice-client/(src|test|vendor)/[^/]+\.(js|mjs)|voice-client/security/test-isolated-voice-ws-gate\.py)$' || true)"
+          # Two exact diagnostic-only Python files are allowed; production backend code remains forbidden.
+          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)$' | grep -Ev '^(voice-client/(src|test|vendor)/[^/]+\.(js|mjs)|voice-client/security/(test-isolated-voice-ws-gate|compare-live-auth-ast)\.py)$' || true)"
           if [[ -n "$forbidden_code" ]]; then
             echo 'ERROR: unapproved code outside isolated voice-client or custom backend remains forbidden'
             exit 1
