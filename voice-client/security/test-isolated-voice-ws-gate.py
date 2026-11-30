@@ -171,9 +171,9 @@ def main():
                         "--tmpfs=/tmp:rw,nosuid,size=8m",
                         "-e", "XDG_DATA_HOME=/tmp", "-e", "XDG_CONFIG_HOME=/tmp",
                         "--mount", f"type=bind,source={conf},target=/etc/caddy/Caddyfile,readonly",
-                        IMAGE,
+                        IMAGE, "caddy",
                     ]
-                    ver = subprocess.run(["docker", "run", "--rm", IMAGE, "version"],
+                    ver = subprocess.run(["docker", "run", "--rm", IMAGE, "caddy", "version"],
                                          check=False, text=True, capture_output=True, timeout=30)
                     if ver.returncode:
                         # Logs contain synthetic CI image/runtime diagnostics only.
