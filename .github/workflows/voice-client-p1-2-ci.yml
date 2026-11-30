@@ -56,6 +56,7 @@ jobs:
           cp voice-client/src/*.js voice-client/src/*.mjs voice-client/dist/src/
           cp voice-client/vendor/xiaozhi-blocking-queue.js voice-client/dist/vendor/
           cp voice-client/node_modules/libopus-wasm/dist/index.js voice-client/dist/vendor/libopus-wasm.js
+          cp -R voice-client/node_modules/libopus-wasm/dist/generated voice-client/dist/vendor/generated
           cp voice-client/node_modules/@audio/resample-polyphase/polyphase.js voice-client/dist/vendor/resample-polyphase.js
           cp voice-client/test/browser-call-smoke.mjs voice-client/dist/call-smoke.mjs
           python3 - <<'PY'
