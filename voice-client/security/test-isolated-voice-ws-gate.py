@@ -174,12 +174,15 @@ def main():
                         IMAGE,
                     ]
                     ver = subprocess.run(["docker", "run", "--rm", IMAGE, "version"],
-                                         check=True, text=True, capture_output=True, timeout=30)
+                                         check=False, text=True, capture_output=True, timeout=30)
+                    if ver.returncode:
+                        # Logs contain synthetic CI image/runtime diagnostics only.
+                        raise AssertionError("official Caddy version smoke failed: " + ver.stderr[-900:])
                     assert "2.11.7" in ver.stdout, "unexpected Caddy image version"
                     validation = subprocess.run(common + [
                         "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile",
                     ], text=True, capture_output=True, timeout=35)
-                    assert validation.returncode == 0, "isolated candidate Caddyfile did not validate"
+                    assert validation.returncode == 0, "isolated Caddyfile validation failed: " + validation.stderr[-900:]
                     with (root / "caddy-runtime.log").open("wb") as private_log:
                         proc = subprocess.Popen(common + [
                             "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile",
