@@ -33,7 +33,7 @@ jobs:
           test "$(git hash-object voice-client/vendor/XIAOZHI-MIT-LICENSE)" = '579a3d73c800727f6aef79322f126226c2937a49'
           if [[ "${{ github.event_name }}" == pull_request ]]; then
             git diff --name-only "origin/${{ github.base_ref }}...HEAD" | tee /tmp/voice-changed-files
-            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|s3-voice-web-boundary)\.yml$' /tmp/voice-changed-files; then
+            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci|s3-voice-web-boundary)\.yml$' /tmp/voice-changed-files; then
               echo 'VOICE_P1_1_CROSSES_PROTECTED_OPENWEBUI_BOUNDARY'
               exit 1
             fi

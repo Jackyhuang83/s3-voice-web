@@ -17,7 +17,7 @@ export async function createXiaozhiAudioPipeline(inputRate) {
   if (!Number.isInteger(inputRate) || inputRate < 8000 || inputRate > 192000) {
     throw new RangeError('inputRate must be an actual AudioContext.sampleRate');
   }
-  const resampler = resampleStream({ from: inputRate, to: XZ_RATE });
+  let resampler = resampleStream({ from: inputRate, to: XZ_RATE });
   const encoder = await createEncoder({
     sampleRate: XZ_RATE, channels: XZ_CHANNELS, frameSize: XZ_SAMPLES,
     application: Application.Voip, bitrate: 16000, complexity: 5
@@ -58,6 +58,15 @@ export async function createXiaozhiAudioPipeline(inputRate) {
       if (ended) throw new Error('audio pipeline already finished');
       if (!(chunk instanceof Float32Array)) throw new TypeError('mono Float32Array required');
       return packetsFromPcm(resampler.write(chunk));
+    },
+    // A new ASR turn must not inherit unfinished microphone samples from
+    // the AI's previous speech. Only resets mature FIR/PCM framing state.
+    resetCapture() {
+      assertOpen();
+      if (ended) throw new Error('audio pipeline already finished');
+      resampler = resampleStream({ from: inputRate, to: XZ_RATE });
+      used = 0;
+      partial.fill(0);
     },
     finish() {
       assertOpen();

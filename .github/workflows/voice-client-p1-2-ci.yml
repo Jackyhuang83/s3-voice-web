@@ -1,0 +1,130 @@
+name: Voice P1-2 official XiaoZhi session, native Chrome playback (isolated)
+
+on:
+  pull_request:
+    paths:
+      - 'voice-client/**'
+      - '.github/workflows/voice-client-p1-2-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'voice-client/**'
+      - '.github/workflows/voice-client-p1-2-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  official-protocol-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: voice-client/package-lock.json
+      - name: Original upstream-only Open WebUI safety boundary remains in force
+        shell: bash
+        run: |
+          set -euo pipefail
+          awk '/^      - name: No homemade search, voice, web proxy or 4B files$/ { step=1; next } step && /^      - name:/ { exit } step && /^        run: \|$/ { capture=1; next } capture { sub(/^          /, ""); print }' .github/workflows/s3-voice-web-boundary.yml > /tmp/voice-existing-security.sh
+          test -s /tmp/voice-existing-security.sh
+          bash -n /tmp/voice-existing-security.sh
+          bash /tmp/voice-existing-security.sh
+          test "$(git hash-object voice-client/vendor/xiaozhi-blocking-queue.js)" = 738a3e75bbb97238ed105e237067398d0ff04578
+          test "$(git hash-object voice-client/vendor/XIAOZHI-MIT-LICENSE)" = 579a3d73c800727f6aef79322f126226c2937a49
+          echo VOICE_P1_2_EXISTING_SAFETY_BOUNDARY_PASS
+      - name: Install SHA512-integrity locked upstream audio libraries
+        run: |
+          set -euo pipefail
+          npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
+          npm ls --prefix voice-client --depth=0
+      - name: Actual WASM/FIR, original queue, multi-turn official XiaoZhi protocol
+        run: |
+          set -euo pipefail
+          cd voice-client
+          node --test test/audio-pipeline.test.mjs test/queue.test.mjs test/turn-reset.test.mjs test/browser-playback.test.mjs test/voice-session.test.mjs
+          echo VOICE_P1_2_NODE_PROTOCOL_AND_REAL_AUDIO_PASS
+      - name: Build standalone static page by COPYING original audited modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p voice-client/dist/src voice-client/dist/vendor
+          cp voice-client/index.html voice-client/style.css voice-client/dist/
+          cp voice-client/src/*.js voice-client/src/*.mjs voice-client/dist/src/
+          cp voice-client/vendor/xiaozhi-blocking-queue.js voice-client/dist/vendor/
+          cp voice-client/node_modules/libopus-wasm/dist/index.js voice-client/dist/vendor/libopus-wasm.js
+          cp -R voice-client/node_modules/libopus-wasm/dist/generated voice-client/dist/vendor/generated
+          cp voice-client/node_modules/@audio/resample-polyphase/polyphase.js voice-client/dist/vendor/resample-polyphase.js
+          cp voice-client/test/browser-call-smoke.mjs voice-client/dist/call-smoke.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          html=Path('voice-client/dist/index.html').read_text()
+          assert '<script type="importmap">' in html
+          assert '"libopus-wasm"' in html and '"@audio/resample-polyphase"' in html
+          marker='<script type="module" src="./src/main.mjs"></script>'
+          assert marker in html
+          observer = ('<div id="scenarioEvidence">VOICE_P1_2_CHROME_SESSION_PENDING</div>'
+              '<script>'
+              "window.addEventListener('error',e=>document.getElementById('scenarioEvidence').textContent='VOICE_P1_2_CHROME_SESSION_FAIL '+String(e.message).slice(0,130));"
+              "window.addEventListener('unhandledrejection',e=>document.getElementById('scenarioEvidence').textContent='VOICE_P1_2_CHROME_SESSION_FAIL promise '+String(e.reason).slice(0,130));"
+              '</script>')
+          Path('voice-client/dist/call-smoke.html').write_text(html.replace(
+              marker,'<script type="module" src="./call-smoke.mjs"></script>').replace(
+              '</body>', observer+'</body>'
+          ))
+          PY
+          test ! -e voice-client/dist/Dockerfile
+          ! git ls-files voice-client/dist | grep .
+          echo VOICE_P1_2_STATIC_UPSTREAM_IMPORTMAP_PASS
+      - name: Install Google Chrome for ACTUAL AudioWorklet and playback
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+      - name: Chrome synthetic PCM + real native WebAudio/Opus + simulated XiaoZhi 2-turn TTS and shutdown
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chrome || command -v chromium || true)"
+          test -n "$CHROME"
+          python3 -m http.server 18763 --bind 127.0.0.1 --directory voice-client >/tmp/s3voice-p12-static.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in {1..35}; do
+            if curl -fsS http://127.0.0.1:18763/dist/call-smoke.html -o /dev/null; then break; fi
+            sleep 0.2
+          done
+          curl -fsS http://127.0.0.1:18763/dist/index.html -o /dev/null
+          timeout 50s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --no-first-run --no-default-browser-check \
+            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required --virtual-time-budget=15000 \
+            --dump-dom http://127.0.0.1:18763/dist/call-smoke.html \
+            >/tmp/s3voice-p12-chrome-result.html 2>/tmp/s3voice-p12-chrome-stderr.log
+          if ! grep -F 'VOICE_P1_2_CHROME_TWO_TURNS_REAL_OPUS_AND_UI_PASS' /tmp/s3voice-p12-chrome-result.html; then
+            echo VOICE_P1_2_BROWSER_SIMULATION_NOT_ACCEPTED
+            grep -Eo 'VOICE_P1_2_CHROME_SESSION_(FAIL|PENDING)[^<]*' /tmp/s3voice-p12-chrome-result.html || true
+            grep -Eo 'VOICE_P1_2_CHROME_SESSION_(FAIL|PENDING)[^<]*' /tmp/s3voice-p12-chrome-result.html | tail -n 6 || true
+            grep -Eo 'id="callStatus"[^>]*>[^<]*|id="callPhase"[^>]*>[^<]*|id="callToggle"[^>]*>[^<]*' /tmp/s3voice-p12-chrome-result.html | tail -n 5 || true
+            tail -n 20 /tmp/s3voice-p12-static.log | sed -E 's/(\?[[:graph:]]+)//g' || true
+            grep -E 'Uncaught|Failed to|Refused to|404|SyntaxError|TypeError|NetworkError' /tmp/s3voice-p12-chrome-stderr.log | tail -n 15 || true
+            exit 1
+          fi
+          echo VOICE_P1_2_CHROME_REAL_MEDIA_SYNTHETIC_WSS_PASS
+      - name: Ensure tested PR never changes Open WebUI, actual gateways or 4B service
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            git fetch origin "${{ github.base_ref }}"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/voice-p12-files
+            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci)\.yml$' /tmp/voice-p12-files; then
+              echo VOICE_P1_2_FORBIDDEN_PRODUCTION_CHANGE
+              exit 1
+            fi
+          fi
+          echo VOICE_P1_2_NO_PRODUCTION_DEPLOY_OR_OPENWEBUI_MUTATION_PASS
