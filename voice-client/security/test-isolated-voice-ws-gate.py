@@ -5,6 +5,8 @@ This is test infrastructure, not an auth service or product WS server.
 """
 import base64
 import hashlib
+import http.client
+import http.cookies
 import importlib.util
 import json
 import os
@@ -153,6 +155,31 @@ def http_probe(port, path):
         head, body = result.split(b"\r\n\r\n", 1)
         status = int(head.split(b"\r\n", 1)[0].split()[1])
         return status, body, head
+
+
+def auth_api_probe(port, path, *, method="GET", cookie=None,
+                   origin=ORIGIN, secret=None):
+    # Test the existing original AuthHandler via the EXACT Caddy path alias.
+    # Test-only fixed owner credential is never logged or echoed to output.
+    headers = {"Accept": "application/json", "Connection": "close"}
+    if origin is not None:
+        headers["Origin"] = origin
+    if cookie is not None:
+        headers["Cookie"] = legacy.COOKIE_NAME + "=" + cookie
+    body = None
+    if secret is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps({"secret": secret}).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers)
+        r = conn.getresponse()
+        status = r.status
+        raw = r.read(8192)
+        cookie_header = r.getheader("Set-Cookie", "")
+        return status, raw, cookie_header
+    finally:
+        conn.close()
 
 
 def main():
@@ -349,6 +376,40 @@ def main():
                         auth.state.revoke(session_b)
                         assert probe(edge_port, cookie=session_b) == 403
                         assert ota.calls == 2 and ws.upgrades == 2
+                        # Complete owner login round-trip through NEW /voice/api
+                        # aliases into the UNMODIFIED old Auth. No new server.
+                        status, raw, _ = auth_api_probe(edge_port, "/voice/api/session")
+                        assert status == 200 and json.loads(raw) == {"authenticated": False}
+                        status, _, _ = auth_api_probe(
+                            edge_port, "/voice/api/login", method="POST",
+                            origin=None, secret=cfg.owner_secret)
+                        assert status == 403, "missing Origin must fail before login"
+                        status, _, _ = auth_api_probe(
+                            edge_port, "/voice/api/login", method="POST",
+                            secret="CI_WRONG_OWNER_CREDENTIAL")
+                        assert status == 401, "incorrect legacy owner secret must fail"
+                        status, raw, set_cookie = auth_api_probe(
+                            edge_port, "/voice/api/login", method="POST",
+                            secret=cfg.owner_secret)
+                        assert status == 200 and json.loads(raw) == {"authenticated": True}
+                        jar = http.cookies.SimpleCookie()
+                        jar.load(set_cookie)
+                        assert legacy.COOKIE_NAME in jar, "original owner Secure cookie missing"
+                        assert "Secure" in set_cookie and "HttpOnly" in set_cookie
+                        owner_cookie = jar[legacy.COOKIE_NAME].value
+                        status, raw, _ = auth_api_probe(
+                            edge_port, "/voice/api/session", cookie=owner_cookie)
+                        assert status == 200 and json.loads(raw) == {"authenticated": True}
+                        assert probe(edge_port, cookie=owner_cookie) == 101
+                        status, raw, _ = auth_api_probe(
+                            edge_port, "/voice/api/logout", method="POST",
+                            cookie=owner_cookie)
+                        assert status == 200 and json.loads(raw) == {"authenticated": False}
+                        assert probe(edge_port, cookie=owner_cookie) == 403
+                        status, raw, _ = auth_api_probe(
+                            edge_port, "/voice/api/session", cookie=owner_cookie)
+                        assert status == 200 and json.loads(raw) == {"authenticated": False}
+                        assert ota.calls == 3 and ws.upgrades == 3
                         assert proc.poll() is None, "Caddy candidate terminated unexpectedly"
                         print("VOICE_P2_1_ISOLATED_CADDY_V2_11_7_CONFIG_VALID_PASS")
                         print("VOICE_P2_1_EXACT_DELIVERABLE_CANDIDATE_STATIC_AND_PATH_DENY_PASS")
@@ -356,6 +417,7 @@ def main():
                         print("VOICE_P2_1_HEADER_SPOOFING_DROPPED_BEFORE_UPSTREAM_PASS")
                         print("VOICE_P2_1_LEGACY_AUTH_TO_SYNTHETIC_WS_101_HELLO_PASS")
                         print("VOICE_P2_1_LOGOUT_RECONNECT_403_PASS")
+                        print("VOICE_P2_1_EXISTING_OWNER_LOGIN_SESSION_COOKIE_LOGOUT_ROUNDTRIP_PASS")
                         print("VOICE_P2_1_NATIVE_OPENWEBUI_AND_ACCESS_COOKIE_NOT_LEGACY_AUTH_PASS")
                         print("VOICE_P2_1_CROSS_BROWSER_COOKIE_BINDING_NOT_PROVEN")
                         print("VOICE_P2_1_LIVE_CADDY_AUTH_CLOUDFLARE_UNVERIFIED")
