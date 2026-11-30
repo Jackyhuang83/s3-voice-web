@@ -343,12 +343,21 @@ jobs:
           # exactly like the real candidate under Caddy handle_path /voice/*.
           ln -sfn dist voice-client/voice
           curl -fsS http://127.0.0.1:18763/voice/legacy-smoke.html -o /dev/null
-          timeout 70s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
-            --no-first-run --no-default-browser-check \
-            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
-            --autoplay-policy=no-user-gesture-required --virtual-time-budget=26000 \
-            --dump-dom http://127.0.0.1:18763/voice/legacy-smoke.html \
-            >/tmp/s3voice-legacy-chrome-result.html 2>/tmp/s3voice-legacy-chrome-stderr.log
+          # Headless --dump-dom may snapshot before asynchronous WASM/import
+          # settles. Retry ONLY the incomplete PENDING snapshot, never a
+          # deterministic FAIL. A PASS still requires all two-turn assertions.
+          for attempt in 1 2 3; do
+            timeout 70s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+              --no-first-run --no-default-browser-check \
+              --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+              --autoplay-policy=no-user-gesture-required --virtual-time-budget=35000 \
+              --dump-dom http://127.0.0.1:18763/voice/legacy-smoke.html \
+              >/tmp/s3voice-legacy-chrome-result.html 2>/tmp/s3voice-legacy-chrome-stderr.log || true
+            if grep -Fq 'VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS' /tmp/s3voice-legacy-chrome-result.html; then break; fi
+            if grep -Fq 'VOICE_LEGACY_CHROME_FAIL' /tmp/s3voice-legacy-chrome-result.html; then break; fi
+            echo "VOICE_P2_1_HEADLESS_PENDING_RETRY_$attempt"
+            sleep 2
+          done
           if ! grep -Fq 'VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS' /tmp/s3voice-legacy-chrome-result.html; then
             echo VOICE_P2_1_REUSED_ORIGINAL_XIAOZHI_CHROME_NOT_ACCEPTED
             grep -Eo 'VOICE_LEGACY_CHROME_(FAIL|PENDING)[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 6 || true
