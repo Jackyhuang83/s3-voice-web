@@ -39,6 +39,15 @@ jobs:
             fi
           fi
           echo VOICE_UPSTREAM_VENDOR_AND_SCOPE_PASS
+      - name: Re-execute repository's original Open WebUI safety gate after narrowly scoped allowance
+        shell: bash
+        run: |
+          set -euo pipefail
+          awk '/^      - name: No homemade search, voice, web proxy or 4B files$/ { step=1; next } step && /^      - name:/ { exit } step && /^        run: \|$/ { capture=1; next } capture { sub(/^          /, ""); print }' .github/workflows/s3-voice-web-boundary.yml >/tmp/voice-official-boundary.sh
+          test -s /tmp/voice-official-boundary.sh
+          bash -n /tmp/voice-official-boundary.sh
+          bash /tmp/voice-official-boundary.sh
+          echo VOICE_P1_1_ORIGINAL_OPENWEBUI_BOUNDARY_PASS
       - name: Install published, exact-version upstream codec and FIR modules (isolated)
         run: |
           set -euo pipefail
