@@ -216,6 +216,7 @@ jobs:
           cp -R voice-client/node_modules/libopus-wasm/dist/generated voice-client/dist/vendor/generated
           cp voice-client/node_modules/@audio/resample-polyphase/polyphase.js voice-client/dist/vendor/resample-polyphase.js
           cp voice-client/test/browser-call-smoke.mjs voice-client/dist/call-smoke.mjs
+          cp voice-client/test/browser-auth-smoke.mjs voice-client/dist/auth-smoke.mjs
           python3 - <<'PY'
           from pathlib import Path
           html=Path('voice-client/dist/index.html').read_text()
@@ -231,6 +232,9 @@ jobs:
           Path('voice-client/dist/call-smoke.html').write_text(html.replace(
               marker,'<script type="module" src="./call-smoke.mjs"></script>').replace(
               '</body>', observer+'</body>'
+          ))
+          Path('voice-client/dist/auth-smoke.html').write_text(html.replace(
+              marker,'<script type="module" src="./auth-smoke.mjs"></script>'
           ))
           PY
           test ! -e voice-client/dist/Dockerfile
@@ -270,6 +274,18 @@ jobs:
             exit 1
           fi
           echo VOICE_P1_2_CHROME_REAL_MEDIA_SYNTHETIC_WSS_PASS
+          timeout 35s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --no-first-run --no-default-browser-check \
+            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required --virtual-time-budget=12000 \
+            --dump-dom http://127.0.0.1:18763/dist/auth-smoke.html \
+            >/tmp/s3voice-p21-auth-result.html 2>/tmp/s3voice-p21-auth-stderr.log
+          if ! grep -Fq 'VOICE_P2_1_OWNER_LOGIN_UI_FAIL_CLOSED_CHROME_PASS' /tmp/s3voice-p21-auth-result.html; then
+            echo VOICE_P2_1_OWNER_LOGIN_CHROME_GATE_NOT_ACCEPTED
+            grep -Eo 'VOICE_P2_1_OWNER_LOGIN_UI_(FAIL|PENDING)[^<]*' /tmp/s3voice-p21-auth-result.html | tail -n 4 || true
+            exit 1
+          fi
+          echo VOICE_P2_1_EXISTING_OWNER_LOGIN_CHROME_GATE_PASS
       - name: Ensure tested PR never changes Open WebUI, actual gateways or 4B service
         shell: bash
         run: |
@@ -300,6 +316,8 @@ jobs:
           test -f "$root/src/pcm-capture.worklet.js"
           test ! -e "$root/call-smoke.html"
           test ! -e "$root/call-smoke.mjs"
+          test ! -e "$root/auth-smoke.html"
+          test ! -e "$root/auth-smoke.mjs"
           test ! -e "$root/test"
           ! grep -R -E 'CI_SYNTHETIC_ONLY|CI_FAKE_OTA|S3_WEBUI_GATE_SECRET|\bOwner_Secret\b' "$root" --include='*.html' --include='*.mjs' --include='*.css' || {
             echo VOICE_P2_1_PUBLIC_RELEASE_HAS_TEST_OR_GATE_MARKER
