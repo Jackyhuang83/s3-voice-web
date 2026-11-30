@@ -1,6 +1,7 @@
 /**
- * P1-2 synthetic Chrome scenario: real microphone and REAL upstream WASM Opus
- * decoder/playback; only the protected XiaoZhi WebSocket server is simulated.
+ * P1-2 synthetic Chrome scenario: real browser WebAudio and upstream WASM Opus
+ * decoder/playback; PCM capture input and XiaoZhi WS peer are simulated.
+ * P1-1 separately verifies Chrome's real getUserMedia + AudioWorklet.
  * No production WS, OTA, access tokens, user recordings or external network.
  */
 import { createEncoder, Application } from 'libopus-wasm';
@@ -61,11 +62,33 @@ class SimulatedXiaoZhiSocket {
   close(){this.closed=true;this.readyState=3;this.onclose?.({});}
 }
 window.WebSocket=SimulatedXiaoZhiSocket;
-await import('./src/voice-ui.mjs');
+let syntheticMicClosed=false, scheduledPlaybackSources=0;
+const syntheticMicrophoneFactory=async({onPcm})=>{
+  // P1-2 verifies browser-native WebAudio playback deterministically, not OS
+  // mic grants. P1-1 already has a separate real getUserMedia/Worklet CI gate.
+  const context=new AudioContext({latencyHint:'interactive'});
+  if(context.state==='suspended')await context.resume();
+  const originalSource=context.createBufferSource.bind(context);
+  context.createBufferSource=(...args)=>{
+    scheduledPlaybackSources++;
+    return originalSource(...args);
+  };
+  let sample=0;
+  const timer=setInterval(()=>{
+    const frame=new Float32Array(128);
+    for(let i=0;i<frame.length;i++)frame[i]=Math.sin(2*Math.PI*330*(sample++)/context.sampleRate)*.2;
+    onPcm(frame);
+  },8);
+  return {
+    sampleRate:context.sampleRate,context,
+    async close(){clearInterval(timer);syntheticMicClosed=true;await context.close();}
+  };
+};
+const {mountVoiceUI}=await import('./src/voice-ui.mjs');
+mountVoiceUI({microphoneFactory:syntheticMicrophoneFactory});
 
-// Chromium virtual time advances timers before an asynchronous OS microphone
-// permission/open request is necessarily fulfilled. Wait for the actual native
-// AudioWorklet + WS hello state; only then measure complete simulated turns.
+// Wait for actual native AudioContext + XiaoZhi HELLO before checking voice
+// turns. Avoid timing-sensitive OS permission dialogs in this protocol test.
 const until = predicate => new Promise(resolve => {
   if (predicate()) return resolve();
   const observer = new MutationObserver(() => {
@@ -85,6 +108,7 @@ const validConversation=items.length===4 &&
   [...items].filter(x=>x.classList.contains('user')).length===2 &&
   [...items].filter(x=>x.classList.contains('assistant')).length===2;
 const replayOK=rounds===2 && binaryFrames>=10 &&
+  scheduledPlaybackSources>=6 &&
   phase==='listening' && tokenFree && privateRoute &&
   [...activeSockets].every(x=>x.url.indexOf('?')<0);
 btn.click();
@@ -92,7 +116,7 @@ await until(()=>document.documentElement.dataset.phase==='idle');
 await Promise.resolve();
 const ended=document.documentElement.dataset.phase==='idle' &&
   btn.getAttribute('aria-pressed')==='false' &&
-  activeSockets.every(ws=>ws.closed);
+  activeSockets.every(ws=>ws.closed) && syntheticMicClosed;
 marker.textContent=validConversation && replayOK && ended
   ? 'VOICE_P1_2_CHROME_TWO_TURNS_REAL_OPUS_AND_UI_PASS'
   : 'VOICE_P1_2_CHROME_SESSION_FAIL rounds='+rounds+
