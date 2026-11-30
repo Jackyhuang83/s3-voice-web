@@ -204,6 +204,28 @@ jobs:
             curl -fsSL --retry 2 --max-time 35 "$base/$f" -o "$tmp/$f"
           done
           python3 -B voice-client/legacy/verify-upstream-copy.py "$tmp"
+      - name: Reuse existing /webui/ route with only three atomic UI files, no Cloudflare changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B voice-client/security/publish-existing-webui.py --validate-local
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src=Path('voice-client/security/publish-existing-webui.py').read_text()
+          compile(src, 'existing-route-publication', 'exec')
+          assert 'COMMIT = "66e6db3449ed2d8d5ed56c9315f5e3b86825eff6"' in src
+          for term in ('/webui/', '/webui/ws', '/webui/audio-ui.mjs',
+                       'NEW_VOICE_EXISTING_ROUTE_BACKUP_CREATED_PASS',
+                       'NEW_VOICE_EXISTING_ROUTE_ROLLBACK_PASS',
+                       'EXISTING_CONTAINER_IDENTITY_CHANGED',
+                       'EXISTING_AUDIO_OR_AUTH_CHANGED'):
+            assert term in src, term
+          for banned in ('docker restart','docker compose down','docker stop',
+                         'cloudflared tunnel route','/voice/ws','/voice/api/'):
+            assert banned not in src, banned
+          print('NEW_VOICE_EXISTING_CF_TUNNEL_AND_ORIGINAL_WS_REUSE_PASS')
+          PY
+          node --test voice-client/test/reuse-route-ui.test.mjs
       - name: NEW /voice private staging command static and rollback safety gate
         shell: bash
         run: |
