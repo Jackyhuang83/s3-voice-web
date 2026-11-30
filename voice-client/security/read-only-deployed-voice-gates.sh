@@ -116,6 +116,52 @@ elif project_seen:
     print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=DIFFERENT_OR_PARTIAL")
 else:
     print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=NOT_FOUND")
+# Per-file status prevents an unsafe assumption from DIFFERENT_OR_PARTIAL.
+# These are bytes only, not proof of the code imported by the live process.
+for fname, key in (
+        ("webui_auth.py", "VOICE_DEPLOYED_AUTH_MAIN_FILE"),
+        ("webui_text.py", "VOICE_DEPLOYED_AUTH_HELPER_FILE")):
+    p = "/project/tools/ai/" + fname
+    try:
+        if not os.path.isfile(p):
+            status = "NOT_FOUND"
+        elif os.stat(p).st_size > 120000:
+            status = "OVERSIZE"
+        else:
+            content = open(p, "rb").read()
+            digest = hashlib.sha1(
+                ("blob %d\0" % len(content)).encode() + content).hexdigest()
+            status = "PINNED_MATCH" if digest == expected[fname] else "DIFFERENT"
+    except (OSError, ValueError):
+        status = "UNREADABLE"
+    print(key + "=" + status)
+
+# Only a bounded, syntactic checklist. Presence of these names DOES NOT
+# prove runtime security, code identity, or fail-closed HTTP behavior.
+try:
+    import ast
+    p = "/project/tools/ai/webui_auth.py"
+    if os.stat(p).st_size > 120000:
+        raise ValueError("oversize")
+    parsed = ast.parse(open(p, "r", encoding="utf-8").read())
+    methods = set()
+    for node in ast.walk(parsed):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            methods.add(node.name)
+    strings = {node.value for node in ast.walk(parsed)
+               if isinstance(node, ast.Constant) and isinstance(node.value,str)}
+    required_methods = {"ws_auth", "origin_ok", "cookie", "active"}
+    required_literals = {
+        "__Host-s3voice", "X-S3-Gateway-Secret",
+        "X-Forwarded-Method", "X-Forwarded-Uri",
+        "/webui/ws", "/internal/ws-auth", "X-S3-WS-Authorization"
+    }
+    present = required_methods.issubset(methods) and required_literals.issubset(strings)
+    print("VOICE_DEPLOYED_AUTH_STATIC_MARKERS=" +
+          ("COMPLETE" if present else "INCOMPLETE"))
+except (OSError, ValueError, UnicodeError, SyntaxError):
+    print("VOICE_DEPLOYED_AUTH_STATIC_MARKERS=UNVERIFIED")
+
 searched = 0
 for base in ("/app", "/opt", "/srv", "/usr/src", "/home"):
     if not os.path.isdir(base):
@@ -157,17 +203,28 @@ if auth:
     output = run(["docker","exec","-i",auth[0],"python3","-B","-"],
                  stdin=auth_scan, timeout=15)
     valid = {}
+    permitted = {
+        "VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT": {"NOT_FOUND", "PINNED_SOURCE_MATCH", "DIFFERENT_OR_PARTIAL"},
+        "VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE": {"NOT_FOUND", "PINNED_SOURCE_MATCH", "DIFFERENT_OR_PARTIAL"},
+        "VOICE_DEPLOYED_AUTH_MAIN_FILE": {"PINNED_MATCH", "DIFFERENT", "NOT_FOUND", "OVERSIZE", "UNREADABLE"},
+        "VOICE_DEPLOYED_AUTH_HELPER_FILE": {"PINNED_MATCH", "DIFFERENT", "NOT_FOUND", "OVERSIZE", "UNREADABLE"},
+        "VOICE_DEPLOYED_AUTH_STATIC_MARKERS": {"COMPLETE", "INCOMPLETE", "UNVERIFIED"},
+    }
     for line in output.splitlines():
-        for key in ("VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT",
-                    "VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE"):
-            if re.fullmatch(key + r"=(?:NOT_FOUND|PINNED_SOURCE_MATCH|DIFFERENT_OR_PARTIAL)", line):
-                valid[key] = line
-    for key in ("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE",
-                "VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT"):
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if value in permitted.get(key, set()):
+            valid[key] = line
+    for key in permitted:
         print(valid.get(key, key + "=UNVERIFIED"))
 else:
-    print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=UNVERIFIED")
-    print("VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT=UNVERIFIED")
+    for key in ("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE",
+                "VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT",
+                "VOICE_DEPLOYED_AUTH_MAIN_FILE",
+                "VOICE_DEPLOYED_AUTH_HELPER_FILE",
+                "VOICE_DEPLOYED_AUTH_STATIC_MARKERS"):
+        print(key + "=UNVERIFIED")
 
 # Caddyfile candidate adapted to JSON: may differ from active admin configuration.
 # All JSON, potentially including secret values, remains PRIVATE in process memory.
