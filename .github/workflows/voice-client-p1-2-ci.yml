@@ -71,6 +71,56 @@ jobs:
           test -f voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
           grep -Fq 'PRODUCTION ACCESS BLOCKED' voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
           echo VOICE_P2_1_SOURCE_TEST_PASS_RUNTIME_BLOCKED
+      - name: P2-1 structural diff of pinned original vs synthetic changed production Auth
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/compare-live-auth-ast.sh
+          python3 -B - <<'PY'
+          from pathlib import Path
+          compile(Path("voice-client/security/compare-live-auth-ast.py").read_text(),
+                  "voice-client/security/compare-live-auth-ast.py","exec")
+          PY
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base=https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai
+          curl -fsSL --retry 2 --max-time 25 "$base/webui_auth.py" -o "$tmp/webui_auth.py"
+          curl -fsSL --retry 2 --max-time 25 "$base/webui_text.py" -o "$tmp/webui_text.py"
+          test "$(git hash-object "$tmp/webui_auth.py")" = 6fbe982409e3cf1fefc4221304817d8ae7f7762b
+          test "$(git hash-object "$tmp/webui_text.py")" = ab7f73e765a5e1bf667f27c97dbf298d42742ff0
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_HELPER=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=STATIC_EQUIVALENCE_CANDIDATE "$tmp/unchanged.out"
+          python3 - "$tmp" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          src=(root/"webui_auth.py").read_text()
+          old='return self.headers.get("Origin", "") == self.server.cfg.origin'
+          assert src.count(old)==1
+          (root/"altered_auth.py").write_text(src.replace(old,
+            'return self.headers.get("Origin", "") != self.server.cfg.origin'))
+          txt=(root/"webui_text.py").read_text()
+          (root/"altered_helper.py").write_text(txt+"\nCI_TEST_ONLY_SENTINEL = True\n")
+          PY
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/altered_auth.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/altered-auth.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=DIFFERENT "$tmp/altered-auth.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-auth.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/altered_helper.py" \
+            > "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_HELPER=DIFFERENT "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-helper.out"
+          echo VOICE_P2_1_PINNED_AST_UNCHANGED_AND_MUTATED_FAIL_CLOSED_PASS
       - name: P2-1 real official Caddy isolated WebSocket pre-101 403 and synthetic 101
         shell: bash
         timeout-minutes: 8
