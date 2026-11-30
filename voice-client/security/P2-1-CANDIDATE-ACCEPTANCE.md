@@ -11,7 +11,7 @@ current Cloudflare Tunnel, current Auth source, the Open WebUI database or model
   It uses Caddy's native `{$...}` substitutions; no code generator, no
   separate authentication daemon, no custom WS server and no copied keys.
 - `voice-sidecar.compose.candidate.yml` requires a pinned Caddy image digest,
-  the already-known private gateway environment and prebuilt static assets.
+  a **reviewed** existing gateway-secret-only environment file, the **verified**\n  current Docker network names/upstream DNS and prebuilt static assets.
   Its service is in the **candidate** profile and has **no host port mapping,
   no new Cloudflare connector, no default startup and restart disabled**.
 - `/voice/ws` is matched exactly, strips user-provided identity headers,
@@ -48,7 +48,7 @@ current Cloudflare Tunnel, current Auth source, the Open WebUI database or model
    application routes can dispatch on the same hostname and a restricted path,
    without creating a second Tunnel. Prefix matching must be checked so the
    new `/voice/*` candidate route precedes the existing root forwarding.
-   Path is preserved by Tunnel; Caddy serves files and WSS at the original path.
+   Path is preserved by Tunnel; Caddy serves files and WSS at the original path.\n   Where supported, independently enable official connector-side Access JWT\n   validation for this precise ingress route using the current app AUD,\n   team name and `originRequest.access.required: true`, rather than trusting\n   a public header. Official `cloudflared` releases 2026.10.0+ normalize URLs\n   before protected ingress matching; 2026.11.0+ remove semicolon path\n   parameters. Verify current connector version and its actual Access policy\n   semantics; never infer enforcement from a successful Open WebUI login.
    Do not alter the currently functioning root or 4B routes.
 3. Existing Open WebUI authentication **does not imply** the old
    `__Host-s3voice` login cookie. Prove the intended voice client can use
@@ -92,7 +92,7 @@ confirmed the original exact `/internal/ws-auth` dispatch prefix and WS
 authorization methods match pinned historical AST, while legacy text-helper
 routes differ and **must be preserved**.
 
-Not completed: real logged-in Chrome session, production Cloudflare Access
+Not completed: a **mature shared-login solution or an explicitly accepted\nseparate legacy-login workflow**, real logged-in Chrome session, production Cloudflare Access
 coverage, production candidate WSS 101/403, true XiaoZhi hello/audio,
 multisession policy and physical audio acceptance. The P2-1 PR remains Draft
 with production gate BLOCKED; P2 and P3 weights stay at zero until their
@@ -104,3 +104,4 @@ Official references:
 - https://caddyserver.com/docs/caddyfile/directives/handle_path
 - https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
 - https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/
+\n\n## Browser-cookie separation: explicit CI negative evidence\n\nThe CI test is intentionally fail-closed for only a synthetic Open WebUI\n`token` cookie, only a synthetic `owui-session` cookie, only synthetic\n`CF_Authorization`, or only the Access JWT assertion header: none is a\nlegacy owner session and each must receive HTTP 403 **before** a WS 101.\nOnly the actual legacy owner session obtained by the original Auth backend\ncan pass its existing `ws_auth` source contract. This proves incompatibility\nof the separate session mechanisms; it does not prove real Cloudflare Access\ncoverage or the deployment's current username/password login route.\n\nOfficial references on the SSO alternative:\n- https://docs.openwebui.com/features/authentication-access/auth/sso/\n- https://developers.cloudflare.com/tunnel/reference/origin-parameters/\n
