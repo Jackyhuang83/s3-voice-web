@@ -68,3 +68,19 @@ Chrome（桌面/iPhone）
 本阶段已准备官方 Caddy `voice-client/security/voice-sidecar-candidate.Caddyfile` 与 `voice-sidecar.compose.candidate.yml`，只映射 `/voice/` 与 `/voice/ws`，Opt-in profile，无主机端口；配置全部以 Caddy 内置功能 + 已有 Auth/XiaoZhi 复用，无新增认证服务或 Tunnel。参考 `voice-client/security/P2-1-CANDIDATE-ACCEPTANCE.md` 中的可回退上线门禁。即使合成 Caddy 101/403 全绿，仍**不能**证明 Open WebUI 登录 Cookie 等于旧 Auth 会话、Cloudflare Access 精确覆盖、生产 WS 101/403、真实 XiaoZhi hello 和 iPhone 10 分钟实机音频。
 
 下一项任务：在不要求用户继续重复执行诊断脚本的前提下，集中完成隔离候选自动化、版本锁定与生产回退审查；未具备只读 Cloudflare Access 范围与实际登录兼容性证据时，P2-1 保持 BLOCKED。最后仅在有充分证据、可逆性和明确保护范围时进行一次统一的正式验收。
+
+## 5. V2 纠偏：旧版已验证连续语音源码优先
+
+**重大计划调整先于代码（2026-11-30，用户要求立即复用旧版）。**
+V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不继续在它们上面开发另一套语音栈；P2-1 #24 **本 PR 内收敛**，取消对全量旧 WebUI helper/AST 的重复研究。项目阶段、数量、依赖、权重和验收不变；唯一变更是 **P2-1 的交付实现与 P2-2 的部署顺序**：
+
+| 工作 | 成熟复用 | 允许的最薄适配 | 严禁改动 | 验收 |
+|---|---|---|---|---|
+| P2-1 PR #24（15 点） | 精确复用 `s3-voice-4b-proxy@fba9f4a` 的 `webui/audio-ui.mjs`、`audio-opus.mjs`、`audio-worklet.js`，原版已工作过 | **只修改静态目录、ESM 库进口、旧 WSS 路径与必要的原有会话入口**；简化为独立语音页面，不移植旧自研文字/搜索 | 不开发新的录音/编解码/播放器/WS 协议，不重写旧 `audio-ui` 的消息处理；不改现有 Auth | 旧来源 SHA 校验和适配 diff 白名单、Chrome WebAudio/真实 Opus/WS 合成闭环、原有 Auth 101/403、独立发布包通过，真实生产 Access 门禁未过不计点 |
+| P2-2（15 点） | 现有 Caddy + Auth + Tunnel + xiaozhi-server | 只启用新路径并按需复用旧 owner 登录 | 不重启主 Open WebUI / A03 / A04 / 4B，不建第二条 Tunnel | 原始服务 ID 不变，Cloudflare Access 覆盖实际 `/voice/*`，真实登录/WS hello、可回滚 |
+| P3-1（10 点） | 旧版中已有尾音/缓冲控制和 P1 官方 CI 音频组件 | 仅自动验证可回归与真实延迟 | 不再为历史上已工作的流程重新定义需求 | ≥20 轮合成和故障回放，浏览器/音频源清理正确 |
+| P3-2（10 点） | Chrome 实际测试及现有 Open WebUI 回归 | 必要的兼容修补 | 不影响原有文字/图片/搜索/左侧 STT | 真实 Chrome ≥10 分钟无死锁，原网站不回归 |
+
+**最短可立即使用路径（在生产尚未更新前）**：历史旧版前端在 `/webui/` 与 `/webui/ws`；若现有 Access/Tunnel 仍保留此路由，用户可以直接访问 `https://webvoice.cncloudx.com/webui/` 使用它，**不必等待新客户端**。是否仍在线、认证是否允许、音频实际可用均未经实时验证，绝不可声明已恢复。任何生产新路由只能在授权访问当前 Cloudflare + VPS 真实配置并通过 fail-closed 门禁后启用。
+
+**证据分级**：旧版 Git 源码已定位并可复制；历史语音实测曾成功，但未证明当前生产可用或无断音。P2-1 源码+CI、Cloudflare 授权、生产 WS、真人语音分别独立记账，仍保持 P0 100%、P1 100%、P2 0%、P3 0%、专项整体 50%；PR #24 Draft、绝不因代码通过提前合并。
