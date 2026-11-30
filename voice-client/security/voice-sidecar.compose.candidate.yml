@@ -27,12 +27,16 @@ services:
     environment:
       XDG_CONFIG_HOME: /config
       XDG_DATA_HOME: /data
-    # Existing private gateway env contains the current S3_WEBUI_GATE_SECRET.
-    # Never copy, echo, commit or embed its value in any generated Caddyfile.
+      VOICE_LISTEN_ADDR: ":8080"
+      VOICE_AUTH_UPSTREAM: "s3-voice-webui-auth:19011"
+      VOICE_WS_UPSTREAM: "s3-voice-ai-server:8000"
+      VOICE_STATIC_ROOT: "/srv/voice"
+    # Existing private gateway env supplies S3_WEBUI_GATE_SECRET to native Caddy
+    # env substitution. No new cookie/authentication/credential component.
     env_file:
       - /opt/s3-voice-webui/private/gateway.env
     volumes:
-      - ${VOICE_CADDYFILE:?required reviewed generated voice-only Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ./voice-sidecar-candidate.Caddyfile:/etc/caddy/Caddyfile:ro
       - ${VOICE_STATIC_DIST:?required verified built voice-client dist}:/srv/voice:ro
     tmpfs:
       - /tmp:rw,mode=1777
