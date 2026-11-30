@@ -158,6 +158,30 @@ jobs:
           bash -n voice-client/security/run-isolated-voice-ws-gate.sh
           bash voice-client/security/run-isolated-voice-ws-gate.sh
           echo VOICE_P2_1_ISOLATED_CADDY_AUTH_GATE_PASS_LIVE_RUNTIME_UNVERIFIED
+      - name: P2-1 parse opt-in portless sidecar Compose and protect Open WebUI scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          export VOICE_CADDY_IMAGE="caddy@sha256:$(printf '%064d' 0)"
+          export VOICE_STATIC_DIST="/tmp/voice-only-ci-static"
+          docker compose -f voice-client/security/voice-sidecar.compose.candidate.yml --profile candidate config --no-env-resolution --quiet
+          python3 -B - <<'PY'
+          from pathlib import Path
+          cfg=Path("voice-client/security/voice-sidecar.compose.candidate.yml").read_text()
+          route=Path("voice-client/security/voice-sidecar-candidate.Caddyfile").read_text()
+          assert 'profiles: ["candidate"]' in cfg
+          assert 'restart: "no"' in cfg and 'read_only: true' in cfg
+          assert 'cap_drop: [ALL]' in cfg and 'cap_add: [NET_BIND_SERVICE]' in cfg
+          assert 'ports:' not in cfg and 'network_mode:' not in cfg
+          assert 'cloudflared' not in cfg and 'ghcr.io/open-webui' not in cfg
+          assert './voice-sidecar-candidate.Caddyfile:/etc/caddy/Caddyfile:ro' in cfg
+          assert '${S3_WEBUI_GATE_SECRET}' not in route
+          assert '{' + '$S3_WEBUI_GATE_SECRET}' in route
+          assert 'handle /voice/ws' in route
+          assert 'handle_path /voice/*' in route
+          assert 'handle {' in route and 'respond 403' in route
+          print("VOICE_P2_1_CANDIDATE_OPTIN_PORTLESS_OFFICIAL_CADDY_SCOPE_PASS")
+          PY
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
