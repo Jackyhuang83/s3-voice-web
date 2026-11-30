@@ -228,7 +228,7 @@ def main():
                         "--entrypoint", "/bin/sh", IMAGE, "-c",
                         "test -r /srv/voice/index.html && test -r /srv/voice/style.css"
                     ], check=False, capture_output=True, text=True, timeout=20)
-                    assert readable.returncode == 0, "CI fixture mount inaccessible to Caddy UID"
+                    assert readable.returncode == 0, ("CI fixture mount inaccessible to Caddy UID; exit=" + str(readable.returncode) + " stderr=" + repr(readable.stderr[-500:]) + " stdout=" + repr(readable.stdout[-200:]))
                     adapted = subprocess.run(
                         common + ["adapt", "--config", "/etc/caddy/Caddyfile",
                                   "--adapter", "caddyfile"],
