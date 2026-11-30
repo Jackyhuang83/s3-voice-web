@@ -44,6 +44,8 @@ jobs:
           set -euo pipefail
           bash -n voice-client/security/verify-official-ws-auth.sh
           bash -n voice-client/security/read-only-runtime-auth-inventory.sh
+          bash -n voice-client/security/read-only-deployed-voice-gates.sh
+          bash voice-client/security/read-only-deployed-voice-gates.sh | grep -Fq VOICE_DEPLOYED_READ_ONLY_COMPLETE
           bash -n voice-client/security/verify-existing-webui-ws-auth.sh
           bash voice-client/security/verify-existing-webui-ws-auth.sh
           bash voice-client/security/verify-official-ws-auth.sh
