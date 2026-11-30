@@ -55,6 +55,7 @@ class DummyWS(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
     def do_GET(self):
+        self.server.requests += 1
         h = self.headers
         trusted = (
             self.path == UPSTREAM_PATH
@@ -67,6 +68,7 @@ class DummyWS(BaseHTTPRequestHandler):
             ))
         )
         if not trusted:
+            self.server.denied += 1
             self.send_error(403)
             return
         key = h.get("Sec-WebSocket-Key")
@@ -146,6 +148,8 @@ def main():
         with legacy.AuthServer(("127.0.0.1", 0), cfg) as auth, \
              ThreadingHTTPServer(("127.0.0.1", 0), DummyWS) as ws:
             ws.upgrades = 0
+            ws.requests = 0
+            ws.denied = 0
             at = threading.Thread(target=auth.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             wt = threading.Thread(target=ws.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             at.start()
@@ -231,7 +235,14 @@ def main():
                             "X-S3-Gateway-Secret": "untrusted-client-key",
                             "X-Forwarded-Uri": "/already-authorized",
                         }
-                        assert probe(edge_port, cookie=session_a, extra=injected) == 101
+                        good_status = probe(edge_port, cookie=session_a, extra=injected)
+                        assert good_status == 101, (
+                            "authorized synthetic 101 not proven: HTTP=" + str(good_status) +
+                            " OTA_calls=" + str(ota.calls) +
+                            " WS_requests=" + str(ws.requests) +
+                            " WS_denied=" + str(ws.denied) +
+                            " WS_upgrades=" + str(ws.upgrades)
+                        )
                         assert ota.calls == 1 and ws.upgrades == 1
                         # A separate valid session works, without claiming cross-browser identity binding.
                         assert probe(edge_port, cookie=session_b) == 101
