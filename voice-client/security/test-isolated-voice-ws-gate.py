@@ -57,16 +57,18 @@ class DummyWS(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests += 1
         h = self.headers
-        trusted = (
-            self.path == UPSTREAM_PATH
-            and h.get("Authorization") == AUTH_CODE
-            and h.get("Device-Id") == DEVICE
-            and h.get("Client-Id") == CLIENT
-            and not any(h.get(k) for k in (
+        conditions = {
+            "path": self.path == UPSTREAM_PATH,
+            "authorization": h.get("Authorization") == AUTH_CODE,
+            "device": h.get("Device-Id") == DEVICE,
+            "client": h.get("Client-Id") == CLIENT,
+            "privileged_headers_stripped": not any(h.get(k) for k in (
                 "Cookie", "Origin", "X-S3-WS-Authorization", "X-S3-WS-Device",
                 "X-S3-WS-Client", "X-S3-Gateway-Secret", "X-Forwarded-Uri",
-            ))
-        )
+            )),
+        }
+        trusted = all(conditions.values())
+        self.server.failed_checks = sorted(k for k, ok in conditions.items() if not ok)
         if not trusted:
             self.server.denied += 1
             self.send_error(403)
@@ -150,6 +152,7 @@ def main():
             ws.upgrades = 0
             ws.requests = 0
             ws.denied = 0
+            ws.failed_checks = []
             at = threading.Thread(target=auth.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             wt = threading.Thread(target=ws.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             at.start()
@@ -241,7 +244,8 @@ def main():
                             " OTA_calls=" + str(ota.calls) +
                             " WS_requests=" + str(ws.requests) +
                             " WS_denied=" + str(ws.denied) +
-                            " WS_upgrades=" + str(ws.upgrades)
+                            " WS_upgrades=" + str(ws.upgrades) +
+                            " failed_checks=" + ",".join(ws.failed_checks)
                         )
                         assert ota.calls == 1 and ws.upgrades == 1
                         # A separate valid session works, without claiming cross-browser identity binding.
