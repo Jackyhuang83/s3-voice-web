@@ -33,3 +33,15 @@ button:focus-visible,.back:focus-visible{outline:3px solid #4c9ed2;outline-offse
 [data-phase="listening"] .orb{box-shadow:0 0 0 7px #178b8733,0 12px 35px #116d8833}
 [data-phase="playing"] .orb{background:linear-gradient(145deg,#3668b7,#6436aa)}
 @media(max-width:530px){.top{padding:18px 18px 9px}.brand{font-size:13px}.main{padding:5px 16px 16px;gap:12px}.intro{padding:12px 0 0}.intro h1{font-size:23px}.orb{width:66px;height:66px;margin-bottom:13px}.orb svg{width:27px;height:27px}.conversation{min-height:160px;max-height:40dvh;padding:12px}.actions{padding:10px 16px max(20px,env(safe-area-inset-bottom))}button{width:100%;padding:15px}}
+
+.owner-auth{max-width:460px;width:100%;margin:0 auto;padding:20px 22px;border:1px solid #d9e5eb;border-radius:18px;background:#fff}
+.owner-auth h2{font-size:18px;margin:0 0 10px}
+.owner-auth p,.owner-auth small{color:#65768a;font-size:13px;line-height:1.5}
+.owner-auth form{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.owner-auth label{font-size:13px;color:#415465;font-weight:650}
+.owner-auth input{width:100%;padding:12px 14px;border:1px solid #b6c9d6;border-radius:10px;font-size:16px;background:#fff;color:#18212e}
+.owner-auth input:focus-visible{outline:3px solid #4c9ed2;outline-offset:2px}
+.owner-auth button{width:100%;min-width:0;padding:12px 20px}
+.owner-session{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#e8f4f0;border-radius:12px;padding:9px 12px;font-size:13px;color:#346b60}
+.owner-session button{min-width:0;width:auto;padding:9px 12px;border-radius:9px;background:#497b83;font-size:12px}
+.owner-auth[hidden],.owner-session[hidden]{display:none!important}
