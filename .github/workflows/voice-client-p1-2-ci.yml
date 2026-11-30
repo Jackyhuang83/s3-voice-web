@@ -283,3 +283,35 @@ jobs:
             fi
           fi
           echo VOICE_P1_2_NO_PRODUCTION_DEPLOY_OR_OPENWEBUI_MUTATION_PASS
+      - name: Package public voice-only static release without CI fixtures or secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="voice-client/voice-only-release"
+          mkdir -p "$root"
+          cp voice-client/dist/index.html voice-client/dist/style.css "$root/"
+          cp -R voice-client/dist/src "$root/"
+          cp -R voice-client/dist/vendor "$root/"
+          cp voice-client/vendor/THIRD_PARTY_NOTICES.md "$root/"
+          cp voice-client/vendor/XIAOZHI-MIT-LICENSE "$root/"
+          test -f "$root/vendor/libopus-wasm.js"
+          test -f "$root/vendor/resample-polyphase.js"
+          test -f "$root/src/main.mjs"
+          test -f "$root/src/pcm-capture.worklet.js"
+          test ! -e "$root/call-smoke.html"
+          test ! -e "$root/call-smoke.mjs"
+          test ! -e "$root/test"
+          ! grep -R -E 'CI_SYNTHETIC_ONLY|CI_FAKE_OTA|S3_WEBUI_GATE_SECRET|\bOwner_Secret\b' "$root" --include='*.html' --include='*.mjs' --include='*.css' || {
+            echo VOICE_P2_1_PUBLIC_RELEASE_HAS_TEST_OR_GATE_MARKER
+            exit 1
+          }
+          (cd "$root"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$root/SHA256SUMS"
+          echo VOICE_P2_1_PUBLIC_STATIC_RELEASE_CLEAN_AND_CHECKSUMMED_PASS
+      - name: Upload verified isolated public static release candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-voice-p2-1-public-static-${{ github.sha }}
+          path: voice-client/voice-only-release/
+          if-no-files-found: error
+          retention-days: 7
