@@ -1,0 +1,67 @@
+/** Synthetic Chrome DOM acceptance for original owner Auth login UI only.
+ * No external WSS, Cloudflare account, real password, microphone or OTA.
+ */
+const result = document.createElement('pre');
+result.id = 'ownerAuthSmoke';
+result.textContent = 'VOICE_P2_1_OWNER_LOGIN_UI_PENDING';
+document.body.append(result);
+
+let authorized = false, micAttempts = 0, sessions = 0;
+const client = {
+  async session() { sessions++; return authorized; },
+  async login(secret) {
+    if (secret !== 'CI_OWNER_ONLY_SYNTHETIC') return false;
+    authorized = true;
+    return true;
+  },
+  async logout() {
+    authorized = false;
+    return true;
+  }
+};
+const {mountVoiceUI} = await import('./src/voice-ui.mjs');
+mountVoiceUI({
+  authClient: client,
+  microphoneFactory: async () => {
+    micAttempts++;
+    throw new Error('SYNTHETIC_MIC_DISABLED');
+  }
+});
+const wait = fn => new Promise((resolve, reject) => {
+  if (fn()) return resolve();
+  const observer = new MutationObserver(() => {
+    if (fn()) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.body, {attributes:true,subtree:true,childList:true,characterData:true});
+  setTimeout(()=>{observer.disconnect();reject(new Error('UI waiting state timed out'));},5000);
+});
+const panel=document.querySelector('#ownerAuthPanel');
+const password=document.querySelector('#ownerSecret');
+const form=document.querySelector('#ownerAuthForm');
+const call=document.querySelector('#callToggle');
+const logout=document.querySelector('#ownerLogout');
+
+await wait(()=>sessions>0 && !password.disabled && panel.hidden===false);
+const initiallyBlocked = call.disabled && micAttempts === 0;
+password.value = 'CI_INCORRECT';
+form.requestSubmit();
+await wait(()=>document.querySelector('#ownerAuthStatus').textContent.includes('验证失败'));
+const invalidBlocked = call.disabled && micAttempts===0 && password.value==='';
+
+password.value='CI_OWNER_ONLY_SYNTHETIC';
+form.requestSubmit();
+await wait(()=>panel.hidden && call.disabled===false);
+const existingLoginGranted = micAttempts===0 && password.value==='';
+call.click();
+await wait(()=>micAttempts>0);
+const attemptedOnlyAfterLogin = micAttempts === 1;
+logout.click();
+await wait(()=>panel.hidden===false && call.disabled);
+const revoked = authorized===false && call.disabled;
+result.textContent = [
+  initiallyBlocked,invalidBlocked,existingLoginGranted,attemptedOnlyAfterLogin,revoked
+].every(Boolean)
+  ? 'VOICE_P2_1_OWNER_LOGIN_UI_FAIL_CLOSED_CHROME_PASS'
+  : 'VOICE_P2_1_OWNER_LOGIN_UI_FAIL blocked=' + initiallyBlocked +
+    ' invalid=' + invalidBlocked + ' loggedIn=' + existingLoginGranted +
+    ' micGated=' + attemptedOnlyAfterLogin + ' revoked=' + revoked;
