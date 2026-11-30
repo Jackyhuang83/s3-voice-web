@@ -123,3 +123,19 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 当前源码 CI 仍可作为新版预验；没有 VPS SSH / Cloudflare 管理工具，不能伪称当前 `https://webvoice.cncloudx.com/voice/` 已发布。CI 证实与真实 Access 会话、生产 WSS hello/audio、真人语音分开记账。
 
 阶段权重不调整：P0 15/15、P1 35/35、P2 0/30、P3 0/20，**整体 50/100**（替代方案），生产发布仍 BLOCKED。
+
+## 8. 用户确认复用现有 /webui/ 入口（无需 CF 变更）
+
+2026-12-01 用户明确要求复用旧版正在使用的 CF/Access/域名/URL，旧版自研页面不再使用。最终以同一个 /webui/ 页面替换为新版语音专用 UI，保留原来的 /webui/ws 和 /webui/api/*，不建 /voice/ 路由、不动 Tunnel。
+
+**源码证据：**原有 Caddy 和 webui_text.static_target 是严格路径白名单，只允许 /webui/、/webui/app.js、/webui/app.css、原有音频 JS/vendor、/webui/api/*、/webui/ws 等；新建 /webui/legacy/* 会返回 403。原有 Auth 容器把 /opt/s3-voice-webui/src 只读挂在 /project，已存在经过验证的 webui_v3_publish.py 三静态文件原子发布/本地备份流程。旧版 audio-ui.mjs 已有声音交互，无须替换。
+
+| PR | 交付 | 权重 | 验收 |
+|---|---|---:|---|
+| P2-1 #24（保持本 PR） | 新版三静态文件 index.html、app.js、app.css，沿用原 audio-ui.mjs/opus/worklet，严格后备与原子回滚脚本 | 15 | 旧静态白名单证据、登录/会话 DOM、Chrome 模拟、备份发布脚本源审、CI |
+| P2-2 #25（不提前拆分） | 实际 VPS 受控部署至原 /webui/ 并实时验证 | 15 | Auth/ws 响应、现有容器 ID 不变、无 CF 改动、可回退 |
+| P3-1、P3-2 | 真实连续 10 分钟音频与官方 Open WebUI 回归 | 各 10 | 新页面可对话，无断音，文字/图片/搜索/STT 不回归 |
+
+本项目仍按 P0 15%、P1 35%、P2 30%、P3 20% 合计 100%，总完成 50%。P2 源码和 CI 通过不等于生产通过。保护旧三个网页文件备份，严禁改生产 webui_auth.py、webui_text.py、audio-ui.mjs、audio-opus.mjs、audio-worklet.js、Caddy、Tunnel、4B、xiaozhi-server、官方 Open WebUI 根路径。
+
+本节取代第 6 节的暂停决定与第 7 节的新增 CF 路由方向；历史 /voice/ Sidecar 候选不作为本次发布手段。
