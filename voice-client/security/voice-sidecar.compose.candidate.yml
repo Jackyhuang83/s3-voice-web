@@ -1,0 +1,51 @@
+# P2-1 SIDE-CAR PLAN ONLY: deliberately no default runnable service.
+# P2-2 release gate must separately validate Cloudflare Access path coverage,
+# real legacy Auth cookie and WSS upgrade before invoking --profile candidate.
+# DO NOT edit the existing Open WebUI, A03/A04 or Tunnel Compose projects.
+name: s3-voice-browser-call-candidate
+
+services:
+  voice-caddy:
+    profiles: ["candidate"]
+    container_name: s3-voice-call-caddy-candidate
+    image: ${VOICE_CADDY_IMAGE:?required immutable caddy 2.11.7+ digest}
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    # No host ports, no new cloudflared, no root route.
+    expose:
+      - "8080"
+    user: "1000:1000"
+    read_only: true
+    restart: "no"
+    cpus: "0.25"
+    mem_limit: 96m
+    pids_limit: 80
+    cap_drop: [ALL]
+    # Caddy official binary carries NET_BIND_SERVICE file capability.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      XDG_CONFIG_HOME: /config
+      XDG_DATA_HOME: /data
+    # Existing private gateway env contains the current S3_WEBUI_GATE_SECRET.
+    # Never copy, echo, commit or embed its value in any generated Caddyfile.
+    env_file:
+      - /opt/s3-voice-webui/private/gateway.env
+    volumes:
+      - ${VOICE_CADDYFILE:?required reviewed generated voice-only Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${VOICE_STATIC_DIST:?required verified built voice-client dist}:/srv/voice:ro
+    tmpfs:
+      - /tmp:rw,mode=1777
+      - /config:rw,mode=1777
+      - /data:rw,mode=1777
+    networks:
+      - existing_front
+      - existing_a03
+
+networks:
+  existing_front:
+    external: true
+    name: s3-voice-ai-edge_front
+  existing_a03:
+    external: true
+    name: s3-voice-ai_default
