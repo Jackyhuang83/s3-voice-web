@@ -64,7 +64,7 @@ jobs:
           html=Path('voice-client/dist/index.html').read_text()
           assert '<script type="importmap">' in html
           assert '"libopus-wasm"' in html and '"@audio/resample-polyphase"' in html
-          marker='<script type="module" src="./src/voice-ui.mjs"></script>'
+          marker='<script type="module" src="./src/main.mjs"></script>'
           assert marker in html
           observer = ('<div id="scenarioEvidence">VOICE_P1_2_CHROME_SESSION_PENDING</div>'
               '<script>'
@@ -83,7 +83,7 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
-      - name: Chrome synthetic microphone + simulated XiaoZhi 2-turn TTS playback and shutdown
+      - name: Chrome synthetic PCM + real native WebAudio/Opus + simulated XiaoZhi 2-turn TTS and shutdown
         shell: bash
         run: |
           set -euo pipefail
