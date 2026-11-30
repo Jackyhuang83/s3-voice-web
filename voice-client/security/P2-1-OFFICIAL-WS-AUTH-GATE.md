@@ -1,0 +1,65 @@
+# P2-1 — 小智官方身份校验与现有网关复用：安全门禁审计
+
+**状态（2026-11-30）：OFFLINE SOURCE VERIFIED / PRODUCTION ACCESS BLOCKED。**
+
+这是 S3-Voice **网页连续语音**专项，前置 P0、P1 合并（50/100）。本阶段不重新开发登录或身份系统，也不重新实现服务器级 WebSocket、VAD/ASR/LLM/TTS。当前 Open WebUI 文字、图片、联网搜索及**左侧已验收语音转文字**一律冻结。Chrome 主用、Safari 备用。此审计**不是生产环境安全认证**。
+
+## 一、官方固定 v0.9.8 真实实现，不能凭 OTA 200 判断身份安全
+
+本 PR 的隔离脚本 `verify-official-ws-auth.sh` 从官方 GitHub 固定 tag 拉取原始文件，以精确 Git blob SHA-1 校验后，运行**官方未经修改**的 `AuthManager` 与 `WebSocketServer._handle_auth` 函数。所有身份、密钥、令牌均是合成数据，只打印 PASS/风险类型，不打印任何凭证。
+
+| 模块 | 确认源码与行为 | 处理决定 |
+|---|---|---|
+| [core/auth.py](https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/v0.9.8/main/xiaozhi-server/core/auth.py) | token = HMAC-SHA256(client_id,device_id,timestamp)，verify 确认签名和有效期 | **复用官方认证，不自研 JWT/HMAC**。模拟验证错误设备、错误 Client-ID、篡改和过期 |
+| [core/websocket_server.py](https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/v0.9.8/main/xiaozhi-server/core/websocket_server.py) | 仅 `auth.enabled=true` 时校验；`allowed_devices` 命中直接免 token；认证在 WebSocket 建立**之后**运行 | 禁止将新网页设备加入免校验白名单；**不能把上游 WS 断开当成边缘 HTTP 403** |
+| [core/api/ota_handler.py](https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/v0.9.8/main/xiaozhi-server/core/api/ota_handler.py) | OTA POST 请求包含 device/client 后即可能生成 token；没有对设备身份的独立白名单拒绝，正常或异常返回可能均为 HTTP 200 | **OTA 200 非认证证据**；以前 A04 错误身份仍 200 不应靠重写 OTA 来修正本项目 |
+| [config.yaml](https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/v0.9.8/main/xiaozhi-server/config.yaml) | 示例 `server.auth.enabled=false` 并设有白名单样例 | **实际生产状态未知**，不得从样例推断生产；不得为网页语音擅自更改 A03/4B 的认证开关 |
+| [core/connection.py](https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/v0.9.8/main/xiaozhi-server/core/connection.py) | `handle_connection` 日志存在记录整个请求 Headers 的代码（可能包含 Authorization） | **潜在凭证日志风险**；不能通过生产脚本输出该日志原文；上线前需确认有效脱敏/访问控制 |
+
+身份作用域是三层：**Cloudflare Access（边缘入口）→ 现有登录会话与 Origin（网页浏览器）→ 网关注入绑定的服务器端 XiaoZhi Device/Client/Token（上游 WS）**。官方 HMAC 仅绑定 **Device-ID + Client-ID + timestamp**，**不绑定浏览器登录会话**；“跨浏览器会话不可复用”只能通过前置现有会话认证和会话隔离证明，不能凭 HMAC 单测宣布 PASS。
+
+## 二、曾经跑通的认证方案，不是可直接上线的当前配置
+
+旧 Git 固定历史 [webui_auth.py](https://github.com/Jackyhuang83/s3-voice-4b-proxy/blob/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai/webui_auth.py) 的 `ws_auth()` 验证：
+- `X-S3-Gateway-Secret`（私有反向代理密钥）；
+- Origin 必须为可信 HTTPS 网站，且 Cookie 对应活动会话；
+- 转发原请求必须为 `GET /webui/ws`；
+- 只有通过才经**内部** `/xiaozhi/ota/` 得到 token，再以认证响应头返回 Caddy。
+
+旧 [Caddyfile.fragment](https://github.com/Jackyhuang83/s3-voice-4b-proxy/blob/fba9f4a77a665842baade41f4c27637223e659ea/deploy/ai/webui/Caddyfile.fragment) 明确先删除浏览器自带 `Authorization/Device-Id/Client-Id/X-S3-*`，再使用 `forward_auth` 的 `copy_headers`，最后经私有反向代理到 `s3-voice-ai-server:8000/xiaozhi/v1/`。这是**历史架构**，不是当前部署证明。
+
+**直接复用存在路径不匹配：** 新客户端请求 `/voice/ws`；旧 `ws_auth` 只允许 `/webui/ws`。不能只复制旧 Caddy 片段、不能把 `/voice/ws` 交给一个只验证 `/webui/ws` 的接口，更不能把原 4B 的 WebSocket 路由重定向到新页面。
+
+**当前仓库不包含真实运行中的生产 Caddyfile、Auth 服务实现版本、Cloudflare Access 规则或 XiaoZhi Server 启动配置/密钥**。这四项都不能从 GitHub CI、HTTP 200 或前几日的旧测试推定当前已通过。
+
+## 三、官方 Caddy/Cloudflare 成熟方案与近期安全注意事项
+
+- [Caddy forward_auth](https://caddyserver.com/docs/caddyfile/directives/forward_auth) 在网关认证服务返回非 2xx 时阻止后续代理，并可通过 `copy_headers` 注入上游受控身份。**所有浏览器自带可信身份头必须先无条件删去**。
+- CVE-2026-30851/GHSA-7r4p-vjf4-gxv4：Caddy **2.10.x～2.11.1** 的 `forward_auth copy_headers` 可能保留原始伪造身份头；修复在 **2.11.2**。另有 Caddy 2.11.4 修复的 FastCGI 名称规范化问题。无法核实实际 VPS Caddy 版本前不得宣布安全。参考 [官方 advisory](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)。
+- 2026-11 另有 WebSocket 101 响应 hop-by-hop 头泄漏问题，修复在 **2.11.5**；参考 [官方 advisory](https://github.com/caddyserver/caddy/security/advisories/GHSA-8qx7-j2v2-x6q5)。**不意味着盲目升级当前生产**；只表示应在独立候选环境选经过官方修复的版本并核对所有最新安全公告。
+- [Cloudflare WebSocket](https://developers.cloudflare.com/network/websockets/) 只将初始 Upgrade 当作 HTTP 请求；因此必须**在 101 前**执行访问控制，不能只靠已经升级后的设备拒绝。Cloudflare Access 应保护整条候选语音页面与 WS 路径。原站已能访问 ≠ 新路径已受保护。
+- 所有只读报告必须只显示布尔结果、版本/匿名计数与 PASS/BLOCKED，不得输出 Cookie、Authorization、Cloudflare JWT、X-S3-WS-Authorization、Device-ID/Client-ID、OTA 正文、请求头、音频或通话文本。
+
+## 四、自动化验证与不可越过的生产门禁
+
+| 验收项 | GitHub/模拟可证 | 真 VPS 前置门禁 |
+|---|---|---|
+| 官方 HMAC 错设备/错 client/篡改/过期被拒 | 固定源码真实执行：可证 | 不改变 4B 现有身份；不得把 Web 设备加入白名单 |
+| `_handle_auth` 拒缺 token/错 token | 以官方原始方法模拟：可证 | 需确认 A03 **实际** auth 状态；如已关闭，必须找到经证实的边缘授权方案 |
+| HTTP Upgrade 无 Cookie / 无 Access / 错 Origin → 403 | **GitHub 无生产凭据，不可证** | 在**隔离候选**经真实 HTTP 101/403 测试，未授权绝不能 101 |
+| 浏览器请求伪造 Device/Client/Authorization | P0 的风险与旧安全片段源码可证 | 候选 Caddy 真正剔除并由可信 Auth 独占注入 |
+| 跨网页登录会话复用连接 | HMAC **不提供浏览器会话绑定** | 前置授权需精确绑定有效浏览器会话；注销和过期后新 WS 升级拒绝 |
+| 保护 Open WebUI 左侧 STT/文字/图片/DDGS/Cloudflare | 代码变更仅新增本专项安全测试和 CI | P2-2 独立上线前后回归，无在用路由与容器变化 |
+| 4B 固件 / A03/A04 生产安全 | 仓库无生产代码更改：可证 | 不能自动更改实际全局 XiaoZhi 认证开关/设备白名单/OTA |
+
+**Fail-closed 结论：** P2-1 目前**只可完成源码和模拟层测试**；当生产 A03 鉴权开关、可用于 `/voice/ws` 的已有受保护认证接口、Caddy 版本与原站路由未经只读核实，且真实隔离 101/403 测试尚未完成时，**P2-1 阶段仍为 BLOCKED，不得领取 15% 进度、不得合并并宣布上线**。
+
+## 五、后续最小行动（不让用户反复测试）
+
+优先由具备授权的自动化/只读连接方式一次性收集四类**不含密钥**的信息：
+1. 当前 **Caddy 真实版本**以及受保护前置 `forward_auth` 路由是否存在、网关是否剔除身份头（只输出 PASS/BLOCKED，不输出配置正文）。
+2. 当前 xiaozhi-server `auth.enabled` 状态、是否存在针对 Web 设备的免校验白名单（不打印 MAC 或 UUID）；旧 OTA 200 仅背景信息。
+3. 当前在线的 Auth 服务能否复用正式网站的登录状态、能否验证 `/voice/ws` 的 Origin/会话，拒绝匿名和会话失效（只读元数据）。
+4. 独立候选前由真实 Caddy + 已验证 Auth 的 **HTTP Upgrade 101/403 负向模拟**通过；还需要确认与 4B 身份和既有生产路由隔离。
+
+任何一项不具备成熟复用方案：保持 P2-1 **BLOCKED**，说明具体缺口，未经用户授权不得额外自研新鉴权服务。
