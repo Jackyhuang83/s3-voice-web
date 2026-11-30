@@ -41,7 +41,9 @@ const form=document.querySelector('#ownerAuthForm');
 const call=document.querySelector('#callToggle');
 const logout=document.querySelector('#ownerLogout');
 
-await wait(()=>sessions>0 && !password.disabled && panel.hidden===false);
+await wait(()=>sessions>0 &&
+  document.querySelector('#ownerAuthStatus').textContent.includes('语音服务需要独立验证') &&
+  !password.disabled && panel.hidden===false);
 const initiallyBlocked = call.disabled && micAttempts === 0;
 password.value = 'CI_INCORRECT';
 form.requestSubmit();
