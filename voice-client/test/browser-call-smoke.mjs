@@ -1,6 +1,7 @@
 /**
  * P1-2 synthetic Chrome scenario: real browser WebAudio and upstream WASM Opus
- * decoder/playback; PCM capture input and XiaoZhi WS peer are simulated.
+ * decoder/native WebAudio scheduling; PCM capture, WS peer and speaker-end
+ * event callbacks are simulated because CI headless Chrome has no speaker.
  * P1-1 separately verifies Chrome's real getUserMedia + AudioWorklet.
  * No production WS, OTA, access tokens, user recordings or external network.
  */
@@ -70,8 +71,17 @@ const syntheticMicrophoneFactory=async({onPcm})=>{
   if(context.state==='suspended')await context.resume();
   const originalSource=context.createBufferSource.bind(context);
   context.createBufferSource=(...args)=>{
+    const source=originalSource(...args);
     scheduledPlaybackSources++;
-    return originalSource(...args);
+    const nativeStart=source.start.bind(source);
+    source.start=(at)=>{
+      nativeStart(at); // The actual browser still schedules the decoded PCM.
+      // Headless virtual-time has no real speaker. Complete the source via
+      // an event simulation at its scheduled end only in this CI scenario.
+      const remaining=Math.max(0,at-context.currentTime)+0.06;
+      setTimeout(()=>source.onended?.(),Math.ceil(remaining*1000));
+    };
+    return source;
   };
   let sample=0;
   const timer=setInterval(()=>{
