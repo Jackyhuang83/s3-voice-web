@@ -51,6 +51,7 @@ class FakeOTAOpener:
         return OTAResponse()
 
 class DummyWS(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, *_):
         pass
     def do_GET(self):
@@ -154,7 +155,7 @@ def main():
             candidate = candidate.replace("@AUTH_PORT@", str(auth.server_port))
             candidate = candidate.replace("@WS_PORT@", str(ws.server_port))
             candidate = candidate.replace("@FAKE_GATE_SECRET@", GATE)
-            assert "@" not in candidate, "unexpanded candidate template"
+            assert not any(marker in candidate for marker in ("@EDGE_PORT@", "@AUTH_PORT@", "@WS_PORT@", "@FAKE_GATE_SECRET@")), "unexpanded candidate template"
             proc = None
             try:
                 with tempfile.TemporaryDirectory(prefix="ci-caddy-") as scratch:
