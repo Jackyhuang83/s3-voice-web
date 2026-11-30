@@ -94,6 +94,13 @@ jobs:
             > "$tmp/unchanged.out"
           grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/unchanged.out"
           grep -Fxq VOICE_AUTH_AST_HELPER=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DO_GET=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_RESPOND=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DENY=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_WS_DISPATCH_PREFIX=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_READ_CATALOG=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_STATIC_TARGET=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_FUNCTION_SET=MATCH "$tmp/unchanged.out"
           grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=STATIC_EQUIVALENCE_CANDIDATE "$tmp/unchanged.out"
           python3 - "$tmp" <<'PY'
           from pathlib import Path
@@ -104,8 +111,16 @@ jobs:
           assert src.count(old)==1
           (root/"altered_auth.py").write_text(src.replace(old,
             'return self.headers.get("Origin", "") != self.server.cfg.origin'))
+          dispatch='elif self.path == "/internal/ws-auth":'
+          assert src.count(dispatch)==1
+          (root/"altered_dispatch.py").write_text(src.replace(
+            dispatch, 'elif self.path == "/internal/ws-auth" or True:'))
           txt=(root/"webui_text.py").read_text()
           (root/"altered_helper.py").write_text(txt+"\nCI_TEST_ONLY_SENTINEL = True\n")
+          read_catalog_check='if not path:'
+          assert txt.count(read_catalog_check) >= 1
+          (root/"altered_catalog.py").write_text(txt.replace(
+            read_catalog_check, 'if path is None:', 1))
           PY
           python3 -B voice-client/security/compare-live-auth-ast.py \
             --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
@@ -120,6 +135,20 @@ jobs:
           grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/altered-helper.out"
           grep -Fxq VOICE_AUTH_AST_HELPER=DIFFERENT "$tmp/altered-helper.out"
           grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-helper.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/altered_dispatch.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DO_GET=DIFFERENT "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_WS_DISPATCH_PREFIX=DIFFERENT "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-dispatch.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/altered_catalog.py" \
+            > "$tmp/altered-catalog.out"
+          grep -Fxq VOICE_AUTH_HELPER_READ_CATALOG=DIFFERENT "$tmp/altered-catalog.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-catalog.out"
           echo VOICE_P2_1_PINNED_AST_UNCHANGED_AND_MUTATED_FAIL_CLOSED_PASS
       - name: P2-1 real official Caddy isolated WebSocket pre-101 403 and synthetic 101
         shell: bash
