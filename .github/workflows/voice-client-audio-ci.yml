@@ -39,6 +39,13 @@ jobs:
             fi
           fi
           echo VOICE_UPSTREAM_VENDOR_AND_SCOPE_PASS
+      - name: Capture immutable npm lock resolver metadata for P1-1 supply chain gate
+        run: |
+          set -euo pipefail
+          npm install --prefix voice-client --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo VOICE_LOCK_BEGIN
+          cat voice-client/package-lock.json
+          echo VOICE_LOCK_END
       - name: Install published, exact-version upstream codec and FIR modules (isolated)
         run: |
           set -euo pipefail
