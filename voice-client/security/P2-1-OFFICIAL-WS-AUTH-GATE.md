@@ -161,3 +161,16 @@
 4. 额外对包含的主 Python 与嵌入式扫描 Python 做 CI 静态编译核验，保持原有 Caddy 实例 101/403 和 Chrome 模拟对话回归。
 
 **仍然 PRODUCTION ACCESS BLOCKED：** 新路径不存在，且实际身份与 Cloudflare 保护/实机 WSS 未验收。不得部署、重新启动现有 Auth/Caddy/Cloudflare/Open WebUI/4B、合并 PR #24 或给 P2-1 加权完成分数。专项继续 50/100。
+
+
+## 十一、生产 Auth 真实源码与 Caddy 活动配置第二轮盘点
+
+用户第二轮只读检查输出：`LEGACY_AUTH_CONTAINER=PRESENT`、`AUTH_DECLARED_ENTRYPOINT=LEGACY_WEBUI_AUTH`、`AUTH_PROJECT_MOUNT=READ_ONLY`；`LEGACY_AUTH_PROJECT_SOURCE=DIFFERENT_OR_PARTIAL`、`LEGACY_AUTH_FILE_FINGERPRINT=DIFFERENT_OR_PARTIAL`。因此**确认历史入口声明和只读挂载**，但**不能确定是哪份文件变化，也不能断言当前有效认证逻辑等于固定历史版本**。绝不能用固定历史 Auth 取代或重启当前正在运行的服务。
+
+候选 `caddy adapt` 依然发现旧精确 `/webui/ws`、未发现新精确 `/voice/ws`。`ACTIVE_CADDY_CONFIG=READABLE_PARTIAL` 而 `ACTIVE_CADDY_VOICE_WS_EXACT=UNVERIFIED`：仅一部分可能运行的 Caddy 实例的内存配置可读取，**既不能宣称全部不存在新路径，也不能证明已有网关已接入**。
+
+Open WebUI 不可逆基线指纹再次一致（仅保存在私有用户反馈，不复制到公开 GitHub 文档），但这只支持 Docker 对象身份未变，**不代表文字、图片、搜索、麦克风功能实测通过**。
+
+新增精细化只读状态字段：`AUTH_MAIN_FILE`、`AUTH_HELPER_FILE` 分别报告 PINNED_MATCH、DIFFERENT、NOT_FOUND、UNREADABLE、OVERSIZE 等枚举，避免把辅助模块变更误判为认证模块变更。另有 `AUTH_STATIC_MARKERS` 使用 Python AST 仅确认旧 Auth 接口、Cookie、网关密钥和请求头等**字面标记同时存在**；即使 COMPLETE 也只是静态结构提示，不能证明运行时按期望授权、隔离浏览器会话或防重放。整个脚本不披露实际源码、Token、Cookie、身份和环境变量。
+
+**依赖次序不变：** 先在 GitHub 上把诊断 CI 跑通；实际认证行为若偏离历史版本，继续调查成熟现成实现，不自研补丁；正式接入前必须独立证实 Cloudflare Access 对语音路径的策略覆盖和原 WebUI 基线不被破坏。PR #24 仍 Draft、P2-1 未通过、专项 50/100。
