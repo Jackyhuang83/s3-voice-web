@@ -20,8 +20,55 @@ jobs:
             echo 'ERROR: forbidden homemade UI, 4B source or private runtime file tracked'
             exit 1
           fi
-          if git ls-files | grep -Eq '\.(py|js|mjs|ts|tsx|vue|svelte)$'; then
-            echo 'ERROR: custom WebUI source is forbidden, use official image only'
+          # The Chrome-first XiaoZhi voice project is an independently routed
+          # audio client, NOT a fork or replacement of official Open WebUI.
+          # Allow JS ONLY inside its source/test/vendor folders. Everything
+          # outside stays upstream-only and old homemade WebUI paths remain banned.
+          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)
+          test -f deploy/openwebui/compose.yaml
+          test -f deploy/openwebui/.env.example
+          test -f deploy/openwebui/.gitignore
+          echo WEB_REPOSITORY_OWNERSHIP_PASS
+      - name: Official Docker image and isolated network only
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'image: ghcr.io/open-webui/open-webui:v0.13.5' deploy/openwebui/compose.yaml
+          if grep -Eq '^    (ports:|network_mode:|privileged:)' deploy/openwebui/compose.yaml; then
+            echo 'ERROR: unsafe host exposure or privilege'
+            exit 1
+          fi
+          if grep -Eq 's3-voice-ai-(server|edge)|/opt/s3-voice-webui|s3-voice-4b-proxy' deploy/openwebui/compose.yaml; then
+            echo 'ERROR: forbidden 4B dependencies'
+            exit 1
+          fi
+          echo OFFICIAL_OPENWEBUI_ONLY_PASS
+ | grep -Ev '^voice-client/(src|test|vendor)/[^/]+\.(js|mjs)
+          test -f deploy/openwebui/compose.yaml
+          test -f deploy/openwebui/.env.example
+          test -f deploy/openwebui/.gitignore
+          echo WEB_REPOSITORY_OWNERSHIP_PASS
+      - name: Official Docker image and isolated network only
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'image: ghcr.io/open-webui/open-webui:v0.13.5' deploy/openwebui/compose.yaml
+          if grep -Eq '^    (ports:|network_mode:|privileged:)' deploy/openwebui/compose.yaml; then
+            echo 'ERROR: unsafe host exposure or privilege'
+            exit 1
+          fi
+          if grep -Eq 's3-voice-ai-(server|edge)|/opt/s3-voice-webui|s3-voice-4b-proxy' deploy/openwebui/compose.yaml; then
+            echo 'ERROR: forbidden 4B dependencies'
+            exit 1
+          fi
+          echo OFFICIAL_OPENWEBUI_ONLY_PASS
+ || true)"
+          if [[ -n "$forbidden_code" ]]; then
+            echo 'ERROR: JS outside isolated voice-client or custom backend remains forbidden'
+            exit 1
+          fi
+          if git ls-files voice-client | grep -Eq '(\.env|\.sqlite|\.db$|(^|/)node_modules/|(^|/)dist/|\.pem$|\.key$|(^|/)Dockerfile$)'; then
+            echo 'ERROR: voice-client must not track secrets, runtime state or a second backend'
             exit 1
           fi
           test -f deploy/openwebui/compose.yaml
