@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # P2-1 follow-up: one-time, strictly READ-ONLY live deployment inventory.
-# No network requests, OTA, WebSocket, logs, environment dumps, config printing,
-# container/image changes, restarts, admin API mutation or Cloudflare API calls.
+# No external network requests, OTA, WebSocket, logs, environment dumps, or config printing.
+# Optionally issue one loopback-only HTTP GET to the existing Caddy read API if enabled.
+# Never issue Caddy POST/PUT/PATCH/DELETE, alter image/container, or call Cloudflare API.
 set -Eeuo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 python3 -B - <<'PY'
@@ -27,11 +28,38 @@ print("VOICE_DEPLOYED_DOCKER=AVAILABLE")
 names = [s.strip() for s in run(["docker","ps","--format","{{.Names}}"]).splitlines() if s.strip()]
 auth = [n for n in names if n == "s3-voice-webui-auth"]
 edges = [n for n in names if n in (
-    "s3-voice-ai-edge", "s3-voice-webui-gateway", "s3-voice-a09-lite-gateway")]
+    "s3-voice-ai-edge", "s3-voice-ai-gateway", "s3-voice-webui-gateway",
+    "s3-voice-a09-lite-gateway")]
 openwebui = [n for n in names if (
     ("openwebui" in n.lower() or "open-webui" in n.lower()) and
     not any(x in n.lower() for x in ("gateway", "auth", "adapter", "edge")))]
 print("VOICE_DEPLOYED_LEGACY_AUTH_CONTAINER=" + ("PRESENT" if auth else "NOT_FOUND"))
+# Only constrained comparisons of Docker metadata; no command lines or mounts printed.
+if auth:
+    command_json = run(["docker","inspect","--format","{{json .Config.Cmd}}",auth[0]])
+    mount_json = run(["docker","inspect","--format","{{json .Mounts}}",auth[0]])
+    try:
+        declared = json.loads(command_json)
+        declared_ok = (
+            isinstance(declared,list) and
+            any(isinstance(v,str) and v.endswith("tools/ai/webui_auth.py") for v in declared)
+        )
+        print("VOICE_DEPLOYED_AUTH_DECLARED_ENTRYPOINT=" +
+              ("LEGACY_WEBUI_AUTH" if declared_ok else "OTHER_OR_UNKNOWN"))
+    except (ValueError, TypeError):
+        print("VOICE_DEPLOYED_AUTH_DECLARED_ENTRYPOINT=UNVERIFIED")
+    try:
+        mounts = json.loads(mount_json)
+        project = [m for m in mounts if isinstance(m,dict) and m.get("Destination")=="/project"]
+        mount_state = ("READ_ONLY" if project and all(m.get("RW") is False for m in project)
+                       else "WRITABLE" if project else "NOT_FOUND")
+        print("VOICE_DEPLOYED_AUTH_PROJECT_MOUNT=" + mount_state)
+    except (ValueError, TypeError):
+        print("VOICE_DEPLOYED_AUTH_PROJECT_MOUNT=UNVERIFIED")
+else:
+    print("VOICE_DEPLOYED_AUTH_DECLARED_ENTRYPOINT=UNVERIFIED")
+    print("VOICE_DEPLOYED_AUTH_PROJECT_MOUNT=UNVERIFIED")
+
 print("VOICE_DEPLOYED_CADDY_CANDIDATES=" + ("PRESENT" if edges else "NOT_FOUND"))
 print("VOICE_DEPLOYED_OPENWEBUI_CONTAINER=" + ("PRESENT" if openwebui else "NOT_FOUND"))
 if openwebui:
@@ -192,7 +220,45 @@ else:
     print("VOICE_DEPLOYED_CADDYFILE_LEGACY_WS_EXACT=UNVERIFIED")
     print("VOICE_DEPLOYED_CADDYFILE_WS_AUTH_MARKER=UNVERIFIED")
 
-print("VOICE_DEPLOYED_ACTIVE_CADDY_CONFIG=UNVERIFIED")
+# Official Caddy Admin API exposes the in-memory active config as GET /config/.
+# Do not enable an unavailable API or print config JSON. Only the exact localhost
+# endpoint inside a currently running Caddy container is requested; no external HTTP.
+# Clear any inherited proxy environment for this single GET.
+active_checks = []
+for n in edges:
+    raw = run(["docker","exec",
+               "-e","http_proxy=","-e","HTTP_PROXY=","-e","https_proxy=",
+               "-e","HTTPS_PROXY=","-e","ALL_PROXY=","-e","all_proxy=",
+               n,"wget","-q","-T","3","-O","-",
+               "http://127.0.0.1:2019/config/"], timeout=7)
+    if not raw or len(raw) > 4*1024*1024:
+        continue
+    try:
+        config = json.loads(raw)
+        if not isinstance(config, dict):
+            continue
+        paths = set()
+        for d in iter_dicts(config):
+            match = d.get("match")
+            if isinstance(match,list):
+                for condition in match:
+                    if isinstance(condition,dict) and isinstance(condition.get("path"),list):
+                        paths.update(p for p in condition["path"] if isinstance(p,str))
+        active_checks.append("/voice/ws" in paths)
+    except (ValueError, TypeError, RecursionError):
+        continue
+if not active_checks:
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_CONFIG=UNVERIFIED")
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_VOICE_WS_EXACT=UNVERIFIED")
+elif len(active_checks) < len(edges):
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_CONFIG=READABLE_PARTIAL")
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_VOICE_WS_EXACT=" +
+          ("PRESENT_IN_READABLE_CONFIG" if any(active_checks) else "UNVERIFIED"))
+else:
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_CONFIG=READABLE_ALL")
+    print("VOICE_DEPLOYED_ACTIVE_CADDY_VOICE_WS_EXACT=" +
+          ("PRESENT_IN_READABLE_CONFIG" if any(active_checks)
+           else "NOT_FOUND_IN_READABLE_CONFIG"))
 print("VOICE_DEPLOYED_AUTH_AND_OPENWEBUI_SESSION_SHARED=UNVERIFIED")
 print("VOICE_DEPLOYED_ACCESS_APP_PATH_AND_TUNNEL_JWT=UNVERIFIED")
 print("VOICE_DEPLOYED_REAL_VOICE_WS_101_403=UNVERIFIED")
