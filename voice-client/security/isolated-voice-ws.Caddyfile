@@ -31,9 +31,10 @@ http://127.0.0.1:@EDGE_PORT@ {
                 copy_headers X-S3-WS-Authorization>Authorization X-S3-WS-Device>Device-Id X-S3-WS-Client>Client-Id
             }
 
-            # Upstream gets the official XiaoZhi path, not the old WebUI alias.
-            rewrite * /xiaozhi/v1/
+            # Official reverse_proxy's own rewrite affects only the upstream
+            # clone, avoiding a second shared-request URI rewrite after auth.
             reverse_proxy 127.0.0.1:@WS_PORT@ {
+                rewrite /xiaozhi/v1/
                 header_up -Cookie
                 header_up -Origin
                 header_up -X-S3-Gateway-Secret
