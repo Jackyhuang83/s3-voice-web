@@ -181,12 +181,13 @@ def main():
             at.start()
             wt.start()
             edge_port = listen_port()
-            candidate = original.replace("@VOICE_ADDRESS@", f"http://127.0.0.1:{edge_port}")
-            candidate = candidate.replace("@AUTH_UPSTREAM@", f"127.0.0.1:{auth.server_port}")
-            candidate = candidate.replace("@WS_UPSTREAM@", f"127.0.0.1:{ws.server_port}")
-            candidate = candidate.replace("@GATE_SECRET@", GATE)
-            candidate = candidate.replace("@STATIC_ROOT@", "/srv/voice")
-            assert not any(marker in candidate for marker in ("@VOICE_ADDRESS@", "@AUTH_UPSTREAM@", "@WS_UPSTREAM@", "@GATE_SECRET@", "@STATIC_ROOT@")), "unexpanded candidate template"
+            # Test the EXACT same Caddyfile bytes as the opt-in sidecar.
+            # Caddy's native env substitution supplies only synthetic data.
+            candidate = original
+            assert all(marker in candidate for marker in (
+                "{$VOICE_LISTEN_ADDR}", "{$VOICE_AUTH_UPSTREAM}",
+                "{$VOICE_WS_UPSTREAM}", "{$S3_WEBUI_GATE_SECRET}",
+                "{$VOICE_STATIC_ROOT}"))
             proc = None
             try:
                 with tempfile.TemporaryDirectory(prefix="ci-caddy-") as scratch:
@@ -209,6 +210,11 @@ def main():
                         "--user=65534:65534",
                         "--tmpfs=/tmp:rw,nosuid,size=8m",
                         "-e", "XDG_DATA_HOME=/tmp", "-e", "XDG_CONFIG_HOME=/tmp",
+                        "-e", f"VOICE_LISTEN_ADDR=http://127.0.0.1:{edge_port}",
+                        "-e", f"VOICE_AUTH_UPSTREAM=127.0.0.1:{auth.server_port}",
+                        "-e", f"VOICE_WS_UPSTREAM=127.0.0.1:{ws.server_port}",
+                        "-e", f"S3_WEBUI_GATE_SECRET={GATE}",
+                        "-e", "VOICE_STATIC_ROOT=/srv/voice",
                         "--mount", f"type=bind,source={conf},target=/etc/caddy/Caddyfile,readonly",
                         "--mount", f"type=bind,source={static_root},target=/srv/voice,readonly",
                         IMAGE, "caddy",
