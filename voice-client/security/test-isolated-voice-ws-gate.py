@@ -269,8 +269,10 @@ def main():
                         # Wrong trailing slash is outside exact WS match:
                         assert probe(edge_port, cookie=session_a, path="/voice/ws/") in (403, 404)
                         assert ota.calls == 0 and ws.upgrades == 0, "denied requests reached upstream"
-                        assert http_probe(edge_port, "/voice/")[0] == 200
                         static_response = http_probe(edge_port, "/voice/")
+                        assert static_response[0] == 200, (
+                            "synthetic static status=" + str(static_response[0]) +
+                            " response_head=" + repr(static_response[2][:300]))
                         assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in static_response[1], (
                             "synthetic static fixture unexpected: status=" + str(static_response[0]) +
                             " payload=" + repr(static_response[1][:250]) + " synthetic_headers=" + repr(static_response[2][:300]))
