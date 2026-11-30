@@ -198,6 +198,10 @@ def main():
                     conf.chmod(0o644)
                     static_root = root / "static"
                     static_root.mkdir(mode=0o755)
+                    # run-isolated-voice-ws-gate.sh uses umask 077, so mkdir's
+                    # requested mode is masked to 0700 unless fixed explicitly.
+                    # These are synthetic PUBLIC test assets; Caddy runs nonroot.
+                    static_root.chmod(0o755)
                     (static_root / "index.html").write_text("CI_PUBLIC_VOICE_STATIC_ONLY", encoding="utf-8")
                     (static_root / "style.css").write_text("/* CI_PUBLIC_ONLY */", encoding="utf-8")
                     for file in static_root.iterdir():
