@@ -48,16 +48,15 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           s=Path("voice-client/security/read-only-deployed-voice-gates.sh").read_text()
-          marker="python3 -B - <<'PY'\\n"
+          marker="python3 -B - <<'PY'\n"
           assert marker in s
-          outer=s.split(marker,1)[1].rsplit("\\nPY",1)[0]
+          outer=s.split(marker,1)[1].rsplit("\nPY",1)[0]
           compile(outer,"read-only-audit-outer","exec")
           inner=outer.split("auth_scan = r'''",1)[1].split("'''",1)[0]
           compile(inner,"read-only-audit-mounted-auth-scan","exec")
           assert '"/project/tools/ai/"' in inner
           assert 'http://127.0.0.1:2019/config/' in outer
           assert '"-e","HTTP_PROXY="' in outer
-          assert not any(("POST","/load") == (verb,path) for verb,path in [])
           print("VOICE_P2_1_READONLY_AUDIT_EMBEDDED_PYTHON_COMPILES_PASS")
           PY
           bash voice-client/security/read-only-deployed-voice-gates.sh | grep -Fq VOICE_DEPLOYED_READ_ONLY_COMPLETE
