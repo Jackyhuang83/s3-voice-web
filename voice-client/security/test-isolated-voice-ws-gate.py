@@ -57,6 +57,8 @@ class DummyWS(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests += 1
         h = self.headers
+        # Only CI-owned synthetic paths are logged; no real URLs, tokens or requests.
+        self.server.observed_synthetic_path = self.path[:95]
         conditions = {
             "path": self.path == UPSTREAM_PATH,
             "authorization": h.get("Authorization") == AUTH_CODE,
@@ -153,6 +155,7 @@ def main():
             ws.requests = 0
             ws.denied = 0
             ws.failed_checks = []
+            ws.observed_synthetic_path = ""
             at = threading.Thread(target=auth.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             wt = threading.Thread(target=ws.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             at.start()
@@ -245,7 +248,8 @@ def main():
                             " WS_requests=" + str(ws.requests) +
                             " WS_denied=" + str(ws.denied) +
                             " WS_upgrades=" + str(ws.upgrades) +
-                            " failed_checks=" + ",".join(ws.failed_checks)
+                            " failed_checks=" + ",".join(ws.failed_checks) +
+                            " synthetic_upstream_path=" + ws.observed_synthetic_path
                         )
                         assert ota.calls == 1 and ws.upgrades == 1
                         # A separate valid session works, without claiming cross-browser identity binding.
