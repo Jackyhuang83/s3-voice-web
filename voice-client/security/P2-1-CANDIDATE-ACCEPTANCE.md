@@ -105,3 +105,45 @@ Official references:
 - https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
 - https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/
 \n\n## Browser-cookie separation: explicit CI negative evidence\n\nThe CI test is intentionally fail-closed for only a synthetic Open WebUI\n`token` cookie, only a synthetic `owui-session` cookie, only synthetic\n`CF_Authorization`, or only the Access JWT assertion header: none is a\nlegacy owner session and each must receive HTTP 403 **before** a WS 101.\nOnly the actual legacy owner session obtained by the original Auth backend\ncan pass its existing `ws_auth` source contract. This proves incompatibility\nof the separate session mechanisms; it does not prove real Cloudflare Access\ncoverage or the deployment's current username/password login route.\n\nOfficial references on the SSO alternative:\n- https://docs.openwebui.com/features/authentication-access/auth/sso/\n- https://developers.cloudflare.com/tunnel/reference/origin-parameters/\n
+## Completed isolated owner-login API candidate
+
+The candidate Caddyfile contains three **exact path aliases**:
+`GET /voice/api/session` → original `GET /webui/api/session`,
+`POST /voice/api/login` → original `POST /webui/api/login`,
+`POST /voice/api/logout` → original `POST /webui/api/logout`.
+There is NO new auth server, cookie parser, JWT issuer, credentials store,
+token exchange or user database. The original `AuthHandler` continues to
+enforce its owner secret, same-Origin requirement for POST, failure rate limit,
+30-minute expiring Secure/HttpOnly/SameSite=Strict cookie, revocation and
+`/internal/ws-auth` check. Caddy strips browser-provided privileged headers
+before proxying any alias.
+
+The standalone Chrome client now checks `/voice/api/session` on load and
+immediately before requesting a microphone. If no legacy owner session
+exists, it displays a separate password form and does not open a WS.
+The password is cleared from the input after submission and is only sent
+over a same-origin POST to the existing Auth service. No password, session
+cookie, private Device/Client-ID or upstream OTA bearer enters client storage
+or URL parameters. Failed or expired sessions leave voice disabled; logout
+first stops active playback/microphone then calls the original backend.
+
+**Actual official Caddy CI verifies**: missing Origin → 403; bad password
+→ 401; good original owner login → `Set-Cookie: __Host-s3voice` with Secure
+and HttpOnly; `/voice/api/session` recognizes that cookie; valid WS upgrade
+gets 101 and synthetic XiaoZhi hello; POST logout revokes it and both session
+check and WS upgrade are subsequently rejected. Native Open WebUI/Access
+cookies alone still receive 403. Node tests prove no credentials in URLs
+and fail-closed handling of unexpected Access HTML challenges.
+
+**Critical user-facing limitation:** This avoids self-developed auth and is
+functional as an **isolated candidate** with a second *existing* owner-secret
+login, but it is NOT a one-login SSO integration. It does not silently change
+the user's existing Open WebUI login or Cloudflare email-OTP. A future official
+SSO design may unify identity, but changing the old Auth to accept Open WebUI
+JWTs requires authorization and a mature reviewed implementation.
+
+**Still BLOCKED for production:** Cloudflare Access application/path coverage,
+managed Tunnel ingress, real VPS service and private-env inputs, live owner
+password/login UX, real 403/101, and 10-minute physical voice. The CI artifact
+is static and inert until an explicitly authorized, reversible deployment.
+No merging or percentage increase on synthetic test evidence alone.
