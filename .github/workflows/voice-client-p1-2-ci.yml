@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -118,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch origin "${{ github.base_ref }}" --depth=1
+            git fetch origin "${{ github.base_ref }}"
             git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/voice-p12-files
             if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci)\.yml$' /tmp/voice-p12-files; then
               echo VOICE_P1_2_FORBIDDEN_PRODUCTION_CHANGE
