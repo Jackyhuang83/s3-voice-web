@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <meta name="color-scheme" content="light"/>
+  <title>S3-Voice AI 助手 · 连续语音</title>
+  <link rel="stylesheet" href="./style.css"/>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <a class="back" href="/" aria-label="返回 Open WebUI 文字聊天">← 返回文字聊天</a>
+      <span class="brand">S3-Voice AI 助手</span>
+    </header>
+    <main class="main">
+      <div class="intro">
+        <div class="orb" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3zM6 10v2a6 6 0 0012 0v-2M12 18v4m-4 0h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+        <h1>连续语音聊天</h1>
+        <p>使用已有小智语音服务，自动识别并以声音回答。</p>
+        <p class="compatibility">Chrome 优先 · Safari 备用</p>
+      </div>
+      <div class="connection" role="status" aria-live="polite">
+        <span id="callPhase" class="phase">待机</span>
+        <span id="callStatus" class="status">点击下方按钮开始通话</span>
+      </div>
+      <section id="conversation" class="conversation" aria-label="本次语音对话文字" aria-live="polite"></section>
+    </main>
+    <footer class="actions">
+      <button id="callToggle" type="button" aria-pressed="false">开始连续语音</button>
+      <p>每次通话结束会关闭麦克风。本页面不会保存语音记录。</p>
+    </footer>
+  </div>
+</body>
+</html>
