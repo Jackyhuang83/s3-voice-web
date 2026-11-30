@@ -39,19 +39,13 @@ jobs:
             fi
           fi
           echo VOICE_UPSTREAM_VENDOR_AND_SCOPE_PASS
-      - name: Capture immutable npm lock resolver metadata for P1-1 supply chain gate
-        run: |
-          set -euo pipefail
-          npm install --prefix voice-client --package-lock-only --ignore-scripts --no-audit --no-fund
-          echo VOICE_LOCK_BEGIN
-          cat voice-client/package-lock.json
-          echo VOICE_LOCK_END
       - name: Install published, exact-version upstream codec and FIR modules (isolated)
         run: |
           set -euo pipefail
-          npm install --prefix voice-client --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
           npm ls --prefix voice-client --depth=0
           node -e "const p=require('./voice-client/package.json'); if(p.dependencies['libopus-wasm']!=='0.4.1'||p.dependencies['@audio/resample-polyphase']!=='1.1.1') process.exit(1)"
+          node -e "const p=require('./voice-client/package-lock.json').packages; for(const [k,v] of Object.entries({'node_modules/libopus-wasm':'0.4.1','node_modules/@audio/resample-polyphase':'1.1.1'})){if(p[k].version!==v||!p[k].integrity?.startsWith('sha512-'))process.exit(1)}"
       - name: Verify real WASM, streaming antialias FIR, 960-sample raw Opus and official FIFO
         run: |
           set -euo pipefail
