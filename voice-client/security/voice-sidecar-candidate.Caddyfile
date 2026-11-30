@@ -1,0 +1,68 @@
+# P2-1 ISOLATED CANDIDATE ONLY. NOT a production Caddyfile.
+# This is a separately bound sidecar; there are no public host ports.
+# It must NOT be added to Cloudflare ingress before the existing Access app
+# protects BOTH /voice/* and /voice/ws and an independent real-login check.
+# Only mature built-in Caddy directives; reuse the unmodified legacy Auth.
+{
+    auto_https off
+    admin off
+}
+
+@VOICE_ADDRESS@ {
+    log {
+        output discard
+    }
+
+    # The EXACT websocket endpoint is always handled before the file server.
+    # In CI, the same template is tested with synthetic fixed upstreams.
+    handle /voice/ws {
+        route {
+            request_header -Authorization
+            request_header -Device-Id
+            request_header -Client-Id
+            request_header -X-S3-WS-Authorization
+            request_header -X-S3-WS-Device
+            request_header -X-S3-WS-Client
+            request_header -X-S3-Gateway-Secret
+
+            # Preserve the original Auth contract (GET /webui/ws).
+            # Never patch production Python or pass OTA credentials to JS.
+            rewrite * /webui/ws
+            forward_auth @AUTH_UPSTREAM@ {
+                uri /internal/ws-auth
+                header_up X-S3-Gateway-Secret @GATE_SECRET@
+                copy_headers X-S3-WS-Authorization>Authorization X-S3-WS-Device>Device-Id X-S3-WS-Client>Client-Id
+            }
+
+            # Official reverse_proxy has a cloned upstream request.
+            reverse_proxy @WS_UPSTREAM@ {
+                rewrite /xiaozhi/v1/
+                header_up -Cookie
+                header_up -Origin
+                header_up -X-S3-Gateway-Secret
+                header_up -X-S3-WS-Authorization
+                header_up -X-S3-WS-Device
+                header_up -X-S3-WS-Client
+                header_up -X-Forwarded-Uri
+            }
+        }
+    }
+
+    handle /voice {
+        redir /voice/ 308
+    }
+
+    # Static code contains NO tokens, passwords, models, or session values.
+    # In production, Cloudflare Access must protect this entire path as well.
+    handle_path /voice/* {
+        root * @STATIC_ROOT@
+        header Cache-Control "private, no-store"
+        header X-Content-Type-Options "nosniff"
+        file_server
+    }
+
+    # No fallback to Open WebUI, 4B OTA, legacy /webui/ws, or other routes.
+    handle {
+        respond 403
+    }
+}
