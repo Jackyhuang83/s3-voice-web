@@ -97,7 +97,12 @@ jobs:
             --autoplay-policy=no-user-gesture-required --virtual-time-budget=15000 \
             --dump-dom http://127.0.0.1:18763/dist/call-smoke.html \
             >/tmp/s3voice-p12-chrome-result.html 2>/tmp/s3voice-p12-chrome-stderr.log
-          grep -F 'VOICE_P1_2_CHROME_TWO_TURNS_REAL_OPUS_AND_UI_PASS' /tmp/s3voice-p12-chrome-result.html
+          if ! grep -F 'VOICE_P1_2_CHROME_TWO_TURNS_REAL_OPUS_AND_UI_PASS' /tmp/s3voice-p12-chrome-result.html; then
+            echo VOICE_P1_2_BROWSER_SIMULATION_NOT_ACCEPTED
+            grep -Eo 'VOICE_P1_2_CHROME_SESSION_(FAIL|PENDING)[^<]*' /tmp/s3voice-p12-chrome-result.html || true
+            grep -E 'Uncaught|Failed to|Refused to|404|SyntaxError|TypeError|NetworkError' /tmp/s3voice-p12-chrome-stderr.log | tail -n 15 || true
+            exit 1
+          fi
           echo VOICE_P1_2_CHROME_REAL_MEDIA_SYNTHETIC_WSS_PASS
       - name: Ensure tested PR never changes Open WebUI, actual gateways or 4B service
         shell: bash
