@@ -69,3 +69,30 @@
 4. 独立候选前由真实 Caddy + 已验证 Auth 的 **HTTP Upgrade 101/403 负向模拟**通过；还需要确认与 4B 身份和既有生产路由隔离。
 
 任何一项不具备成熟复用方案：保持 P2-1 **BLOCKED**，说明具体缺口，未经用户授权不得额外自研新鉴权服务。
+
+
+## 七、2026-11-30 实际只读盘点结果（与源码/CI 验收分开）
+
+已收到操作方在 **真实 VPS** 执行本仓库只读盘点脚本后提供的规范化输出；这不是 GitHub Runner 执行生产验证，也没有获得实时 VPS 远程会话。仅记录已经脱敏的状态，不收集 Docker 环境、配置原文、Cookie、Token、设备身份、请求头或音频。
+
+| 只读检查项 | 实际返回 | 能够得出的结论 |
+|---|---|---|
+| Docker | `AVAILABLE` | Docker 可用 |
+| XiaoZhi 后端 | `PRESENT` | 服务实例存在，**不等于语音正常回环** |
+| Web Auth / Voice Edge | 均 `PRESENT` | 组件存在，**不等于 /voice/ws 已完成链路认证** |
+| Caddy 候选实例最低版本 | `2.11.7` | 高于已确认修复版本 2.11.2 / 2.11.5；未检查路由、Host 配置、最新公告或实际代理链 |
+| XiaoZhi `server.auth.enabled` | `FALSE` | **实际关闭 XiaoZhi 官方鉴权**；不能把原版 HMAC 测试结果作为新网页实时访问授权 |
+| XiaoZhi `allowed_devices` | `NONEMPTY=TRUE` | 非空免认证设备列表存在；**未检查设备值，不得以此准许新的网页身份** |
+| XiaoZhi config | `VISIBLE` | 只读脚本在运行容器发现含 auth 配置的 YAML |
+| 新 /voice/ws 登录校验 | `UNVERIFIED` | 不能放通新路由、不能宣称 WebSocket 101 安全 |
+| 跨会话负向 HTTP 403 | `UNVERIFIED` | 没有实际候选 HTTP Upgrade 403 证据 |
+| 现有 Open WebUI 容器/功能无变化 | `NOT_CHECKED` | 尚无上线前/后基线比对，不能宣称不回归 |
+| 盘点脚本 | `READ_ONLY_COMPLETE` | 只读采集流程结束；不等于 P2-1 验收完成 |
+
+**判定：P2-1 仍为 BLOCKED、PR #24 保持 Draft、未合并，专项计分仍为 50/100。**
+
+**优先复用路径：** 固定历史源码已证明现有 `webui_auth.py` 的 `/internal/ws-auth` 会在发放上游 OTA token 前验证受控网关密钥、合法 Origin、活动登录 Cookie、原始请求 GET 和 **精确** `/webui/ws`；历史 Caddy `forward_auth` 删除浏览器伪造身份头，再注入可信内部头。新客户端声明的 `/voice/ws` **不匹配这个精确路径**。必须先只读确认**当前实际运行的 Auth/Caddy 代码与有效路由**，再选成熟的授权重用方式（例如经过原有 Auth 精确路径约束验证的受控专用别名，或仅含必要路径映射的隔离适配）；**不自研新认证协议/WS 服务器、不复用 4B 白名单、不修改 XiaoZhi 全局开关**。
+
+下一实际门禁（最好在一份隔离候选自动化中集中完成，避免反复用户测试）：（1）对新 WS 的匿名、无会话、错误 Origin、伪造身份头与过期会话，**101 之前**拒绝；（2）有效独立 Web 会话、正确 Origin 可得到真实 101 与 XiaoZhi hello；（3）会话注销后**新建**连接被拒、已建立连接的中止策略明确；（4）候选与正式 Open WebUI 路由、容器、数据库及旧 4B 设备身份隔离。有登录 Cookie 的不同浏览器会话不能从 XiaoZhi HMAC 单测推导为彼此隔离。
+
+**生产状态：无任何新增配置、部署、重启或公网开放。** P2-2 和 P3 不可提前计分。
