@@ -135,8 +135,28 @@ def probe(port, *, path="/voice/ws", method="GET", cookie=None, origin=ORIGIN, e
             assert b"CI_SYNTHETIC_ONLY" in tail, "missing synthetic WS hello"
         return status
 
+def http_probe(port, path):
+    req = ("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").encode("ascii")
+    with socket.create_connection(("127.0.0.1", port), timeout=4) as sock:
+        sock.settimeout(4)
+        sock.sendall(req)
+        result = b""
+        while len(result) < 65536:
+            try:
+                part = sock.recv(4096)
+            except socket.timeout:
+                break
+            if not part:
+                break
+            result += part
+        assert b"\r\n\r\n" in result, "missing HTTP headers"
+        head, body = result.split(b"\r\n\r\n", 1)
+        status = int(head.split(b"\r\n", 1)[0].split()[1])
+        return status, body
+
+
 def main():
-    original = pathlib.Path(__file__).with_name("isolated-voice-ws.Caddyfile").read_text()
+    original = pathlib.Path(__file__).with_name("voice-sidecar-candidate.Caddyfile").read_text()
     cfg = legacy.Config({
         "S3_WEBUI_ORIGIN": ORIGIN,
         "S3_WEBUI_OWNER_SECRET": "CI_OWNER_" + "z" * 40,
@@ -161,11 +181,12 @@ def main():
             at.start()
             wt.start()
             edge_port = listen_port()
-            candidate = original.replace("@EDGE_PORT@", str(edge_port))
-            candidate = candidate.replace("@AUTH_PORT@", str(auth.server_port))
-            candidate = candidate.replace("@WS_PORT@", str(ws.server_port))
-            candidate = candidate.replace("@FAKE_GATE_SECRET@", GATE)
-            assert not any(marker in candidate for marker in ("@EDGE_PORT@", "@AUTH_PORT@", "@WS_PORT@", "@FAKE_GATE_SECRET@")), "unexpanded candidate template"
+            candidate = original.replace("@VOICE_ADDRESS@", f"http://127.0.0.1:{edge_port}")
+            candidate = candidate.replace("@AUTH_UPSTREAM@", f"127.0.0.1:{auth.server_port}")
+            candidate = candidate.replace("@WS_UPSTREAM@", f"127.0.0.1:{ws.server_port}")
+            candidate = candidate.replace("@GATE_SECRET@", GATE)
+            candidate = candidate.replace("@STATIC_ROOT@", "/srv/voice")
+            assert not any(marker in candidate for marker in ("@VOICE_ADDRESS@", "@AUTH_UPSTREAM@", "@WS_UPSTREAM@", "@GATE_SECRET@", "@STATIC_ROOT@")), "unexpanded candidate template"
             proc = None
             try:
                 with tempfile.TemporaryDirectory(prefix="ci-caddy-") as scratch:
@@ -174,6 +195,13 @@ def main():
                     conf = root / "Caddyfile"
                     conf.write_text(candidate)
                     conf.chmod(0o644)
+                    static_root = root / "static"
+                    static_root.mkdir(mode=0o755)
+                    (static_root / "index.html").write_text("CI_PUBLIC_VOICE_STATIC_ONLY", encoding="utf-8")
+                    (static_root / "style.css").write_text("/* CI_PUBLIC_ONLY */", encoding="utf-8")
+                    (static_root / "secret.key").write_text("NOT_AN_ACTUAL_SECRET", encoding="utf-8")
+                    for file in static_root.iterdir():
+                        file.chmod(0o644)
                     common = [
                         "docker", "run", "--rm", "--network=host", "--read-only",
                         # Official caddy binary includes a file capability for ports <1024.
@@ -183,6 +211,7 @@ def main():
                         "--tmpfs=/tmp:rw,nosuid,size=8m",
                         "-e", "XDG_DATA_HOME=/tmp", "-e", "XDG_CONFIG_HOME=/tmp",
                         "--mount", f"type=bind,source={conf},target=/etc/caddy/Caddyfile,readonly",
+                        "--mount", f"type=bind,source={static_root},target=/srv/voice,readonly",
                         IMAGE, "caddy",
                     ]
                     ver = subprocess.run(["docker", "run", "--rm", IMAGE, "caddy", "version"],
@@ -219,7 +248,9 @@ def main():
                             dict(cookie=session_a, origin="https://hostile.example.test"),
                             dict(cookie=session_a, method="POST"),
                             dict(cookie=session_a, path="/webui/ws"),
-                            dict(cookie=session_a, path="/voice/ws/"),
+                            # /voice/ws/ is never a WebSocket path; file_server
+                            # returns a 404, NOT a 101 nor an OTA request.
+
                             dict(cookie="CI_NOT_AN_ACTIVE_SESSION", extra={
                                 "Authorization": "Bearer attacker",
                                 "Device-Id": "ff:ff:ff:ff:ff:ff",
@@ -230,7 +261,17 @@ def main():
                         ]
                         for params in negative:
                             assert probe(edge_port, **params) == 403, "expected pre-101 HTTP 403"
+                        # Wrong trailing slash is outside exact WS match:
+                        assert probe(edge_port, cookie=session_a, path="/voice/ws/") in (403, 404)
                         assert ota.calls == 0 and ws.upgrades == 0, "denied requests reached upstream"
+                        assert http_probe(edge_port, "/voice/")[0] == 200
+                        assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in http_probe(edge_port, "/voice/")[1]
+                        assert http_probe(edge_port, "/voice/style.css")[0] == 200
+                        assert http_probe(edge_port, "/webui/")[0] == 403
+                        assert http_probe(edge_port, "/")[0] == 403
+                        assert http_probe(edge_port, "/xiaozhi/v1/")[0] == 403
+                        assert http_probe(edge_port, "/voice/ws/")[0] in (403, 404)
+                        assert ota.calls == 0 and ws.upgrades == 0, "static assets must never reach OTA/WS"
                         injected = {
                             "Authorization": "Bearer INJECTED_FROM_CLIENT",
                             "Device-Id": "cc:cc:cc:cc:cc:cc",
@@ -261,6 +302,7 @@ def main():
                         assert ota.calls == 2 and ws.upgrades == 2
                         assert proc.poll() is None, "Caddy candidate terminated unexpectedly"
                         print("VOICE_P2_1_ISOLATED_CADDY_V2_11_7_CONFIG_VALID_PASS")
+                        print("VOICE_P2_1_EXACT_DELIVERABLE_CANDIDATE_STATIC_AND_PATH_DENY_PASS")
                         print("VOICE_P2_1_PRE_101_ANONYMOUS_WRONG_ORIGIN_PATH_METHOD_403_PASS")
                         print("VOICE_P2_1_HEADER_SPOOFING_DROPPED_BEFORE_UPSTREAM_PASS")
                         print("VOICE_P2_1_LEGACY_AUTH_TO_SYNTHETIC_WS_101_HELLO_PASS")
