@@ -96,3 +96,21 @@
 下一实际门禁（最好在一份隔离候选自动化中集中完成，避免反复用户测试）：（1）对新 WS 的匿名、无会话、错误 Origin、伪造身份头与过期会话，**101 之前**拒绝；（2）有效独立 Web 会话、正确 Origin 可得到真实 101 与 XiaoZhi hello；（3）会话注销后**新建**连接被拒、已建立连接的中止策略明确；（4）候选与正式 Open WebUI 路由、容器、数据库及旧 4B 设备身份隔离。有登录 Cookie 的不同浏览器会话不能从 XiaoZhi HMAC 单测推导为彼此隔离。
 
 **生产状态：无任何新增配置、部署、重启或公网开放。** P2-2 和 P3 不可提前计分。
+
+
+## 八、隔离 Caddy 前置 101/403 自动化证据（不等于生产验收）
+
+2026-11-30 已在同一个 Draft PR #24 内完成**不触及 VPS** 的独立候选，用于证实成熟组件之间确实只需要路由/格式适配：
+
+- Caddy 官方镜像 **2.11.7-alpine**（CLI 校验、非 root、只读容器、GitHub Runner 高端口/回环）、官方 `forward_auth`、`reverse_proxy rewrite` 与受控请求头过滤；相关配置仅在 `isolated-voice-ws.Caddyfile` 模板中，包含纯测试占位符，**不可原样部署**。
+- 没有修改或重新实现 `webui_auth.py`：使用 Git blob 固定的原版 AuthHandler / State，模拟有效登录 Cookie + Origin + 内部 OTA Stub；新外部精确匹配 `/voice/ws`，先暂改为旧 Auth 严格接受的 `/webui/ws`，鉴权成功再通过 **reverse_proxy 自身的 rewrite** 独立向模拟上游发送 `/xiaozhi/v1/`。不更改小智服务端逻辑。
+- 运行时真实 Caddy 安全负向：匿名、错误 Cookie、错误 Origin、缺 Origin、POST、`/webui/ws` 旧路径和 `/voice/ws/` 错路径统一在 WebSocket **101 前得到 HTTP 403**，并检查无 OTA 调用、无 WS 连接。
+- 合法伪造头注入测试：即使浏览器提交恶意 `Authorization`、`Device-Id`、`Client-Id`、`X-S3-WS-*`、`X-Forwarded-Uri` 等，进入模拟上游的身份也只能来自原版 Auth 的服务器端响应；敏感前置头与 Cookie、Origin 不传到模拟 WS 上游。
+- 合法活动会话可收到真实 **HTTP 101** 和通过 Caddy 隧道返回的**合成** XiaoZhi `hello` 帧；两个有效会话分别可以连接，各自注销后新建请求遭到 403。上游是标准库编写的**仅 CI 使用的合成握手端点**，并非另一套可部署 WS/语音服务器。
+- 保留独立原版 XiaoZhi 官方 HMAC 和既有浏览器 PCM/Opus 回归。CI 仅使用假 Device/Client/Token/会话，绝不传输设备真实身份或用户语音。
+
+**仍未满足 P2-1 的生产门禁：** 当前实际部署的 Caddy 配置/运行 Auth 字节与历史固定源码是否一致、Cloudflare Access 是否覆盖**新增兄弟路径** `/voice/ws`（只保护 `/webui/*` 并不能自动证明保护 `/voice/*`）、真实登录 Cookie 和登出时的实际 403、生产真实 XiaoZhi 101/hello、旧 Open WebUI 现有功能不受影响。这些必须在**隔离候选**验收，不能由 GitHub 模拟代替。
+
+**重要边界：** 现有原版 Auth 只有 bearer Cookie 会话校验；被复制的**仍有效** Cookie 可在同 Origin 客户端重放，不能据此宣称浏览器会话与设备密码学绑定。当前测试只证明不存在的/已注销的 Cookie 被拒绝，真正多用户或跨会话隔离能力仍待受控设计与验收；不以“使用 HMAC”掩盖此事实。
+
+**当前结论仍是 PRODUCTION ACCESS BLOCKED；Draft PR #24 不合并，P2-1 不加分，专项仍为 50/100。**
