@@ -44,6 +44,8 @@ jobs:
           set -euo pipefail
           bash -n voice-client/security/verify-official-ws-auth.sh
           bash -n voice-client/security/read-only-runtime-auth-inventory.sh
+          bash -n voice-client/security/verify-existing-webui-ws-auth.sh
+          bash voice-client/security/verify-existing-webui-ws-auth.sh
           bash voice-client/security/verify-official-ws-auth.sh
           bash voice-client/security/read-only-runtime-auth-inventory.sh | grep -Fq VOICE_RUNTIME_READ_ONLY_COMPLETE
           test -f voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
