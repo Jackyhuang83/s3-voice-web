@@ -61,8 +61,9 @@ if front not in a["NetworkSettings"]["Networks"] or a03 not in w["NetworkSetting
 # connector is on this front Docker network. Do not guess a service URL.
 p=subprocess.run(["docker","ps","--format","{{.Names}}"],capture_output=True,text=True,check=True)
 connectors=[name for name in p.stdout.splitlines()
-            if "cloudflared" in name.lower() or "tunnel" in name.lower()]
-if len(connectors)!=1 or front not in inspect(connectors[0])["NetworkSettings"]["Networks"]:
+            if ("cloudflared" in name.lower() or "tunnel" in name.lower())
+            and front in inspect(name)["NetworkSettings"]["Networks"]]
+if len(connectors)!=1:
     raise SystemExit("NEW_VOICE_STAGE: BLOCKED: exactly one existing cloudflared connector on front network required")
 data=pathlib.Path(env).read_text()
 matches=re.findall(r'(?m)^S3_WEBUI_GATE_SECRET=(.+)
