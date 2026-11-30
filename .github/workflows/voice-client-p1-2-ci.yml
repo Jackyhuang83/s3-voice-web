@@ -193,6 +193,17 @@ jobs:
           assert 'handle {' in route and 'respond 403' in route
           print("VOICE_P2_1_CANDIDATE_OPTIN_PORTLESS_OFFICIAL_CADDY_SCOPE_PASS")
           PY
+      - name: Prove exact working 2026-11-28 XiaoZhi audio source plus four minimal adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base="https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/webui"
+          for f in audio-ui.mjs audio-opus.mjs audio-worklet.js; do
+            curl -fsSL --retry 2 --max-time 35 "$base/$f" -o "$tmp/$f"
+          done
+          python3 -B voice-client/legacy/verify-upstream-copy.py "$tmp"
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
@@ -217,6 +228,20 @@ jobs:
           cp voice-client/node_modules/@audio/resample-polyphase/polyphase.js voice-client/dist/vendor/resample-polyphase.js
           cp voice-client/test/browser-call-smoke.mjs voice-client/dist/call-smoke.mjs
           cp voice-client/test/browser-auth-smoke.mjs voice-client/dist/auth-smoke.mjs
+          mkdir -p voice-client/dist/legacy
+          cp voice-client/legacy/audio-ui.mjs voice-client/legacy/audio-opus.mjs \
+             voice-client/legacy/audio-worklet.js voice-client/legacy/bootstrap.mjs \
+             voice-client/legacy/browser-legacy-smoke.mjs voice-client/dist/legacy/
+          cp voice-client/legacy/index.html voice-client/dist/legacy-smoke.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('voice-client/dist/legacy-smoke.html')
+          src=p.read_text()
+          original='<script type="module" src="./legacy/bootstrap.mjs"></script>'
+          assert original in src
+          p.write_text(src.replace(original,
+            '<script type="module" src="./legacy/browser-legacy-smoke.mjs"></script>'))
+          PY
           python3 - <<'PY'
           from pathlib import Path
           html=Path('voice-client/dist/index.html').read_text()
@@ -286,6 +311,23 @@ jobs:
             exit 1
           fi
           echo VOICE_P2_1_EXISTING_OWNER_LOGIN_CHROME_GATE_PASS
+          # The historical engine loads /voice/legacy/audio-worklet.js,
+          # exactly like the real candidate under Caddy handle_path /voice/*.
+          ln -sfn dist voice-client/voice
+          curl -fsS http://127.0.0.1:18763/voice/legacy-smoke.html -o /dev/null
+          timeout 70s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --no-first-run --no-default-browser-check \
+            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required --virtual-time-budget=26000 \
+            --dump-dom http://127.0.0.1:18763/voice/legacy-smoke.html \
+            >/tmp/s3voice-legacy-chrome-result.html 2>/tmp/s3voice-legacy-chrome-stderr.log
+          if ! grep -Fq 'VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS' /tmp/s3voice-legacy-chrome-result.html; then
+            echo VOICE_P2_1_REUSED_ORIGINAL_XIAOZHI_CHROME_NOT_ACCEPTED
+            grep -Eo 'VOICE_LEGACY_CHROME_(FAIL|PENDING)[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 6 || true
+            grep -Eo 'id="voiceStatus"[^>]*>[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 3 || true
+            exit 1
+          fi
+          echo VOICE_P2_1_ORIGINAL_WORKLET_OPUS_PROTOCOL_REAL_CHROME_PASS
       - name: Ensure tested PR never changes Open WebUI, actual gateways or 4B service
         shell: bash
         run: |
@@ -305,15 +347,28 @@ jobs:
           set -euo pipefail
           root="voice-client/voice-only-release"
           mkdir -p "$root"
-          cp voice-client/dist/index.html voice-client/dist/style.css "$root/"
-          cp -R voice-client/dist/src "$root/"
+          # Deliver the OLD already-working voice engine by DEFAULT.
+          # Do not accidentally deploy the new P1 replacement UI/audio stack.
+          mkdir -p "$root/legacy" "$root/src"
+          cp voice-client/legacy/index.html "$root/index.html"
+          cp voice-client/style.css "$root/style.css"
+          cp voice-client/src/legacy-auth-client.mjs "$root/src/"
+          cp voice-client/legacy/audio-ui.mjs voice-client/legacy/audio-opus.mjs \
+             voice-client/legacy/audio-worklet.js voice-client/legacy/bootstrap.mjs \
+             "$root/legacy/"
           cp -R voice-client/dist/vendor "$root/"
           cp voice-client/vendor/THIRD_PARTY_NOTICES.md "$root/"
           cp voice-client/vendor/XIAOZHI-MIT-LICENSE "$root/"
           test -f "$root/vendor/libopus-wasm.js"
           test -f "$root/vendor/resample-polyphase.js"
-          test -f "$root/src/main.mjs"
-          test -f "$root/src/pcm-capture.worklet.js"
+          test -f "$root/legacy/audio-ui.mjs"
+          test -f "$root/legacy/audio-opus.mjs"
+          test -f "$root/legacy/audio-worklet.js"
+          test -f "$root/legacy/bootstrap.mjs"
+          test -f "$root/src/legacy-auth-client.mjs"
+          grep -Fq './legacy/bootstrap.mjs' "$root/index.html"
+          test ! -e "$root/src/main.mjs"
+          test ! -e "$root/src/voice-session.mjs"
           test ! -e "$root/call-smoke.html"
           test ! -e "$root/call-smoke.mjs"
           test ! -e "$root/auth-smoke.html"
