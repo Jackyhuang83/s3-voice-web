@@ -51,6 +51,14 @@ jobs:
           test -f voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
           grep -Fq 'PRODUCTION ACCESS BLOCKED' voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
           echo VOICE_P2_1_SOURCE_TEST_PASS_RUNTIME_BLOCKED
+      - name: P2-1 real official Caddy isolated WebSocket pre-101 403 and synthetic 101
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/run-isolated-voice-ws-gate.sh
+          bash voice-client/security/run-isolated-voice-ws-gate.sh
+          echo VOICE_P2_1_ISOLATED_CADDY_AUTH_GATE_PASS_LIVE_RUNTIME_UNVERIFIED
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
