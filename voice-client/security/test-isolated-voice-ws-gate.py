@@ -219,6 +219,25 @@ def main():
                         "--mount", f"type=bind,source={static_root},target=/srv/voice,readonly",
                         IMAGE, "caddy",
                     ]
+                    # Validate the original synthetic mounted files as the
+                    # same unprivileged UID used by the actual Caddy test.
+                    readable = subprocess.run([
+                        "docker", "run", "--rm", "--read-only",
+                        "--user=65534:65534",
+                        "--mount", f"type=bind,source={static_root},target=/srv/voice,readonly",
+                        "--entrypoint", "/bin/sh", IMAGE, "-c",
+                        "test -r /srv/voice/index.html && test -r /srv/voice/style.css"
+                    ], check=False, capture_output=True, text=True, timeout=20)
+                    assert readable.returncode == 0, "CI fixture mount inaccessible to Caddy UID"
+                    adapted = subprocess.run(
+                        common + ["adapt", "--config", "/etc/caddy/Caddyfile",
+                                  "--adapter", "caddyfile"],
+                        check=False, capture_output=True, text=True, timeout=20)
+                    assert adapted.returncode == 0, "candidate adapt failed"
+                    adapted_data = json.loads(adapted.stdout)
+                    adapted_json = json.dumps(adapted_data)
+                    assert "/srv/voice" in adapted_json and "file_server" in adapted_json, (
+                        "candidate config does not resolve explicit file root")
                     ver = subprocess.run(["docker", "run", "--rm", IMAGE, "caddy", "version"],
                                          check=False, text=True, capture_output=True, timeout=30)
                     if ver.returncode:
