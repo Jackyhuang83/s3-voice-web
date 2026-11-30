@@ -50,6 +50,24 @@ const samples=Float32Array.from({length:960},(_,i)=>0.12*Math.sin(2*Math.PI*440*
 const packet=encoder.encodeFloat(samples).slice();
 encoder.free();
 
+// The original P1 Chrome gate already verifies native getUserMedia prompts.
+// This OLD ENGINE regression instead supplies a deterministic native WebAudio
+// MediaStream, so Chrome headless virtual time cannot stall in permission UI.
+// The recovered AudioWorklet/PCM/Opus/decoder/player execute unchanged.
+const sourceContext = new AudioContext({latencyHint:'interactive'});
+const tone=sourceContext.createOscillator();
+const gain=sourceContext.createGain();
+gain.gain.value=0.12;
+const dest=sourceContext.createMediaStreamDestination();
+tone.frequency.value=440;
+tone.connect(gain).connect(dest);
+tone.start();
+await sourceContext.resume();
+Object.defineProperty(navigator.mediaDevices,'getUserMedia',{
+  configurable:true,
+  value:async()=>dest.stream
+});
+
 let rounds=0,binaryFrames=0,decodedPackets=0,listenStarts=0,sourceSockets=[];
 class FakeXiaoZhiWS {
   static OPEN=1;
@@ -127,6 +145,8 @@ try {
   if(wsAttempts!==1||listenStarts!==1||decodedPackets!==6)throw new Error('legacy WSS/Opus mismatch');
   logout.click();
   await pauseUntil(()=>view.hidden&&voice.disabled&&sourceSockets.every(s=>s.closed), 'original logout resource cleanup');
+  tone.stop();
+  await sourceContext.close();
   if(authActive||panel.hidden||loginAttempts!==2)throw new Error('original owner logout mismatch');
   marker.textContent='VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS';
 } catch(e){fail(e);}
