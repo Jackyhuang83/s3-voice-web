@@ -54,7 +54,13 @@
 
 **Fail-closed 结论：** P2-1 目前**只可完成源码和模拟层测试**；当生产 A03 鉴权开关、可用于 `/voice/ws` 的已有受保护认证接口、Caddy 版本与原站路由未经只读核实，且真实隔离 101/403 测试尚未完成时，**P2-1 阶段仍为 BLOCKED，不得领取 15% 进度、不得合并并宣布上线**。
 
-## 五、后续最小行动（不让用户反复测试）
+## 五、只读生产核查工具（已准备，**未在 VPS 上执行**）
+
+本专项已有 [read-only-runtime-auth-inventory.sh](read-only-runtime-auth-inventory.sh)：优先读取现有 Docker 实例的只读状态，检测 **Caddy 版本是否满足已知 WebSocket 安全修复基线**、xiaozhi-server 实际 `server.auth.enabled` 和白名单是否非空，以及 Web/Auth/Edge 容器是否存在。所有输出仅为规范化版本、状态布尔值和 UNKNOWN/UNVERIFIED；不打印容器环境、请求头、授权 Cookie、MAC、UUID、OTA 原文或服务端配置。它**不会重启容器、写配置、POST OTA、发起 WS 握手或连接外网**。GitHub 托管 Runner 仅做语法和脱敏格式检查，不等于生产检查。
+
+真实 VPS 核查时应采用 **固定提交 SHA 的 GitHub Raw 链接 + git hash-object 验证**一次运行，禁止取浮动主分支后直接执行。未实际运行前，所有对应生产验收结论仍为 UNVERIFIED；即使跑完该脚本，HTTP 101/403 的真实登录/跨会话检查仍要在 P2-2 的隔离候选环境完成。
+
+## 六、后续最小行动（不让用户反复测试）
 
 优先由具备授权的自动化/只读连接方式一次性收集四类**不含密钥**的信息：
 1. 当前 **Caddy 真实版本**以及受保护前置 `forward_auth` 路由是否存在、网关是否剔除身份头（只输出 PASS/BLOCKED，不输出配置正文）。
