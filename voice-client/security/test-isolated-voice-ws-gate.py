@@ -270,8 +270,12 @@ def main():
                         assert probe(edge_port, cookie=session_a, path="/voice/ws/") in (403, 404)
                         assert ota.calls == 0 and ws.upgrades == 0, "denied requests reached upstream"
                         static_response = http_probe(edge_port, "/voice/")
+                        indexed_response = http_probe(edge_port, "/voice/index.html")
+                        css_response = http_probe(edge_port, "/voice/style.css")
                         assert static_response[0] == 200, (
-                            "synthetic static status=" + str(static_response[0]) +
+                            "synthetic static directory status=" + str(static_response[0]) +
+                            " index_file_status=" + str(indexed_response[0]) +
+                            " css_file_status=" + str(css_response[0]) +
                             " response_head=" + repr(static_response[2][:300]))
                         assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in static_response[1], (
                             "synthetic static fixture unexpected: status=" + str(static_response[0]) +
