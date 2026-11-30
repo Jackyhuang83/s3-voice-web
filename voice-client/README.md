@@ -19,3 +19,19 @@ The real Google Chrome browser smoke starts an isolated 127.0.0.1 static server 
 No `npm install`, build, CI, or stage process touches `deploy/openwebui`, Model API, Whisper, production secrets, Cloudflare Access, main domain routes, A03/A04 or any hardware.
 
 License/attribution: see [THIRD_PARTY_NOTICES](vendor/THIRD_PARTY_NOTICES.md) and the upstream XiaoZhi MIT file.
+
+## P1-2 — isolated XiaoZhi continuous voice page (NOT deployed)
+
+- `index.html`, `style.css` and `src/voice-ui.mjs` are an isolated, mobile-first Chrome UI. The original Open WebUI **left Voice Input** and text/image/web-search remain unchanged.
+- `src/voice-session.mjs` is a **protocol-to-interface mapping only**: documented XiaoZhi v0.9.8 `hello`, `listen(start,auto)`, `stt`, `llm` and `tts(start,sentence_start,stop)`. It does not provide ASR, VAD, models or TTS. The tiny native WebSocket wrapper has explicit shutdown, half-duplex microphone sending and a fail-closed bounded 64 KiB outbound backlog.
+- `src/browser-playback.mjs` consumes the **unaltered upstream XiaoZhi `blocking-queue.js`** and schedules audio through the browser **native Web Audio AudioBufferSourceNode**. Codec output comes exclusively from `libopus-wasm`. Playback advances microphone state only after the last `onended`, not prematurely on `tts.stop`; this avoids the old code's audible cut-off.
+- The only new signal-processing glue is the existing P1-1 `audio-pipeline.mjs` 960-sample frame adapter. A `resetCapture()` method drops incomplete native-mic frames between half-duplex turns by reinitializing the **upstream** polyphase FIR module, not reinventing the filter.
+- **No frontend secrets:** a token-free, same-origin `/voice/ws` path is reserved for P2. No keys, device IDs, OTA tokens, URL-query credentials or session history are persisted to JavaScript/localStorage. The standalone page will **not connect to production** until P2 provisions an authenticated WS route separately.
+- The browser Import Map references **verbatim pinned upstream ESM assets**. CI packages public distribution using filesystem copies; **no bundler, new framework, independent server or locally reimplemented codec**.
+- **Voice history is ephemeral** and separate from Open WebUI chat history. Chrome is primary, Safari remains backup; no iPhone human acceptance claimed.
+
+### P1-2 evidence gates
+
+CI uses the actual locked `libopus-wasm@0.4.1` + `@audio/resample-polyphase@1.1.1` and unmodified upstream FIFO queue, validates real PCM/Opus regression, and runs multiple protocol-only simulated turns with native session-disconnect/timeout/abort/backpressure checks. A real headless Chrome run uses a **synthetic microphone** and a **mock XiaoZhi WS peer**, but actual browser WebAudio and real libopus-wasm packets and PCM playback. It does not authenticate against XiaoZhi or touch VPS.
+
+**P2 blocker:** the historical OTA wrong-device-ID HTTP 200 security issue must not be bypassed; the /voice/ws route must reject unauthenticated, wrong device or cross-session traffic before a single live audio packet is exposed. **P3 blocker:** final Chrome iPhone continuous voice ≥10 minutes plus original left STT/normal chat regression, Safari optional fallback.
