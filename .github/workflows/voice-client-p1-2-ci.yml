@@ -204,6 +204,34 @@ jobs:
             curl -fsSL --retry 2 --max-time 35 "$base/$f" -o "$tmp/$f"
           done
           python3 -B voice-client/legacy/verify-upstream-copy.py "$tmp"
+      - name: NEW /voice private staging command static and rollback safety gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/stage-new-voice-test.sh
+          python3 -B - <<'PY'
+          from pathlib import Path
+          s=Path('voice-client/security/stage-new-voice-test.sh').read_text()
+          for fragment in (
+            'SOURCE_SHA="5a8256eb1f1a3ea9ebc5effe80e08b6d161fb871"',
+            'MODE="${1:---stage}"',
+            'docker compose -f "$compose" --profile candidate',
+            'docker rm -f "$APP"',
+            'EXISTING_NETWORK_AND_GATE_SECRET_MATCH_PASS',
+            'docker exec "$APP" wget',
+            'NO_PUBLIC_ROUTE_PUBLISHED',
+            'NO_EXISTING_CONTAINER_RESTART',
+          ):
+            assert fragment in s, "missing fail-closed staging guarantee: "+fragment
+          forbidden=('docker system prune','docker compose down','docker container prune',
+            '/etc/caddy/Caddyfile', 'docker restart ','docker stop "$AUTH"',
+            'docker stop "$GATEWAY"','docker stop "$WS"',
+            'docker rm -f "$AUTH"','docker rm -f "$WS"',
+            'ports:\n', 'privileged: true')
+          assert all(item not in s for item in forbidden)
+          assert 'VOICE_CADDY_IMAGE="$digest"' in s
+          print("NEW_VOICE_ONE_SHOT_PRIVATE_STAGE_SCRIPT_STATIC_SAFE_PASS")
+          PY
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
