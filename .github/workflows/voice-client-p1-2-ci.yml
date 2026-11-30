@@ -230,8 +230,21 @@ jobs:
             'ports:\n', 'privileged: true')
           assert all(item not in s for item in forbidden)
           assert 'VOICE_CADDY_IMAGE="$digest"' in s
+          marker='python3 - "$AUTH" "$WS" "$GATEWAY" "$FRONT" "$A03" "$PRIVATE_ENV" <<\'PY\'\n'
+          assert marker in s
+          embedded=s.split(marker,1)[1].split('\nPY\n',1)[0]
+          compile(embedded,'one-shot-private-staging-verify-existing','exec')
+          assert 'gateway env must contain ONLY the existing gate secret' in embedded
+          assert 'exactly one existing cloudflared connector on front network required' in embedded
           print("NEW_VOICE_ONE_SHOT_PRIVATE_STAGE_SCRIPT_STATIC_SAFE_PASS")
           PY
+          pinned="5a8256eb1f1a3ea9ebc5effe80e08b6d161fb871"
+          curl -fsSL --retry 2 --max-time 60 \
+            "https://codeload.github.com/Jackyhuang83/s3-voice-web/tar.gz/$pinned" \
+            -o /tmp/ci-new-voice-pinned-source.tar.gz
+          tar -tzf /tmp/ci-new-voice-pinned-source.tar.gz | \
+            grep -Fq "s3-voice-web-$pinned/voice-client/legacy/index.html"
+          echo NEW_VOICE_PINNED_PUBLIC_SOURCE_ARCHIVE_STRUCTURE_PASS
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
