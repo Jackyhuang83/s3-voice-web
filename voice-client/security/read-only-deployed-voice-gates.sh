@@ -60,6 +60,34 @@ expected = {
   "webui_text.py": "ab7f73e765a5e1bf667f27c97dbf298d42742ff0"
 }
 found = {}
+project_seen = []
+project_matches = []
+# The original Compose mounts its Python source at /project:ro and executes
+# /project/tools/ai/webui_auth.py, omitted by the previous five-root scan.
+for fname in expected:
+    path = "/project/tools/ai/" + fname
+    try:
+        if not os.path.isfile(path):
+            continue
+        project_seen.append(fname)
+        if os.stat(path).st_size > 120000:
+            found[fname] = False
+            continue
+        data = open(path, "rb").read()
+        blob = hashlib.sha1(
+            ("blob %d\0" % len(data)).encode() + data).hexdigest()
+        same = blob == expected[fname]
+        found[fname] = same
+        if same:
+            project_matches.append(fname)
+    except (OSError, ValueError):
+        found[fname] = False
+if len(project_matches) == len(expected):
+    print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=PINNED_SOURCE_MATCH")
+elif project_seen:
+    print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=DIFFERENT_OR_PARTIAL")
+else:
+    print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=NOT_FOUND")
 searched = 0
 for base in ("/app", "/opt", "/srv", "/usr/src", "/home"):
     if not os.path.isdir(base):
@@ -100,10 +128,17 @@ print("VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT=" + result)
 if auth:
     output = run(["docker","exec","-i",auth[0],"python3","-B","-"],
                  stdin=auth_scan, timeout=15)
-    valid = re.fullmatch(r"VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT=(?:NOT_FOUND|PINNED_SOURCE_MATCH|DIFFERENT_OR_PARTIAL)\n?", output)
-    print(output.strip() if valid else
-          "VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT=UNVERIFIED")
+    valid = {}
+    for line in output.splitlines():
+        for key in ("VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT",
+                    "VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE"):
+            if re.fullmatch(key + r"=(?:NOT_FOUND|PINNED_SOURCE_MATCH|DIFFERENT_OR_PARTIAL)", line):
+                valid[key] = line
+    for key in ("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE",
+                "VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT"):
+        print(valid.get(key, key + "=UNVERIFIED"))
 else:
+    print("VOICE_DEPLOYED_LEGACY_AUTH_PROJECT_SOURCE=UNVERIFIED")
     print("VOICE_DEPLOYED_LEGACY_AUTH_FILE_FINGERPRINT=UNVERIFIED")
 
 # Caddyfile candidate adapted to JSON: may differ from active admin configuration.
