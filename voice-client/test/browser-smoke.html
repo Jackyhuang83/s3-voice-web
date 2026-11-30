@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CI synthetic Chrome microphone only</title></head>
+<body><main id="result">VOICE_BROWSER_AUDIO_WORKLET_PENDING</main>
+<script type="module">
+import { openMicrophone } from '../src/browser-capture.mjs';
+const result = document.querySelector('#result');
+try {
+  let blocks = 0;
+  let validBlocks = true;
+  const mic = await openMicrophone({
+    workletUrl: '/src/pcm-capture.worklet.js',
+    onPcm(samples) {
+      blocks++;
+      if (!(samples instanceof Float32Array) || !samples.length) validBlocks = false;
+    }
+  });
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  const sampleRate = mic.sampleRate;
+  await mic.close();
+  result.textContent = blocks > 2 && validBlocks && sampleRate >= 8000 &&
+    mic.context.state === 'closed'
+      ? 'VOICE_BROWSER_AUDIO_WORKLET_PASS'
+      : 'VOICE_BROWSER_AUDIO_WORKLET_FAIL rate=' + sampleRate + ' blocks=' + blocks;
+} catch (e) {
+  result.textContent = 'VOICE_BROWSER_AUDIO_WORKLET_FAIL ' + e.name;
+}
+</script></body></html>

@@ -20,8 +20,16 @@ jobs:
             echo 'ERROR: forbidden homemade UI, 4B source or private runtime file tracked'
             exit 1
           fi
-          if git ls-files | grep -Eq '\.(py|js|mjs|ts|tsx|vue|svelte)$'; then
-            echo 'ERROR: custom WebUI source is forbidden, use official image only'
+          # Only the NEW self-contained XiaoZhi voice-client is allowed JS,
+          # never a fork/replacement of the existing official Open WebUI.
+          # Keep the legacy homemade WebUI/server paths and all secrets forbidden.
+          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)$' | grep -Ev '^voice-client/(src|test|vendor)/[^/]+\.(js|mjs)$' || true)"
+          if [[ -n "$forbidden_code" ]]; then
+            echo 'ERROR: JS outside isolated voice-client or custom backend remains forbidden'
+            exit 1
+          fi
+          if git ls-files voice-client | grep -Eq '(\.env|\.sqlite|\.db$|(^|/)node_modules/|(^|/)dist/|\.pem$|\.key$|(^|/)Dockerfile$)'; then
+            echo 'ERROR: voice-client must not track secrets, runtime state or a second backend'
             exit 1
           fi
           test -f deploy/openwebui/compose.yaml

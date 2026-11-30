@@ -1,0 +1,88 @@
+name: Voice P1-1 mature audio, real Opus and Chrome worklet (isolated)
+
+on:
+  pull_request:
+    paths:
+      - 'voice-client/**'
+      - '.github/workflows/voice-client-audio-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'voice-client/**'
+      - '.github/workflows/voice-client-audio-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mature-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Assert PR scope and byte-exact official XiaoZhi source reuse
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object voice-client/vendor/xiaozhi-blocking-queue.js)" = '738a3e75bbb97238ed105e237067398d0ff04578'
+          test "$(git hash-object voice-client/vendor/XIAOZHI-MIT-LICENSE)" = '579a3d73c800727f6aef79322f126226c2937a49'
+          if [[ "${{ github.event_name }}" == pull_request ]]; then
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | tee /tmp/voice-changed-files
+            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|s3-voice-web-boundary)\.yml$' /tmp/voice-changed-files; then
+              echo 'VOICE_P1_1_CROSSES_PROTECTED_OPENWEBUI_BOUNDARY'
+              exit 1
+            fi
+          fi
+          echo VOICE_UPSTREAM_VENDOR_AND_SCOPE_PASS
+      - name: Re-execute repository's original Open WebUI safety gate after narrowly scoped allowance
+        shell: bash
+        run: |
+          set -euo pipefail
+          awk '/^      - name: No homemade search, voice, web proxy or 4B files$/ { step=1; next } step && /^      - name:/ { exit } step && /^        run: \|$/ { capture=1; next } capture { sub(/^          /, ""); print }' .github/workflows/s3-voice-web-boundary.yml >/tmp/voice-official-boundary.sh
+          test -s /tmp/voice-official-boundary.sh
+          bash -n /tmp/voice-official-boundary.sh
+          bash /tmp/voice-official-boundary.sh
+          echo VOICE_P1_1_ORIGINAL_OPENWEBUI_BOUNDARY_PASS
+      - name: Install published, exact-version upstream codec and FIR modules (isolated)
+        run: |
+          set -euo pipefail
+          npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
+          npm ls --prefix voice-client --depth=0
+          node -e "const p=require('./voice-client/package.json'); if(p.dependencies['libopus-wasm']!=='0.4.1'||p.dependencies['@audio/resample-polyphase']!=='1.1.1') process.exit(1)"
+          node -e "const p=require('./voice-client/package-lock.json').packages; for(const [k,v] of Object.entries({'node_modules/libopus-wasm':'0.4.1','node_modules/@audio/resample-polyphase':'1.1.1'})){if(p[k].version!==v||!p[k].integrity?.startsWith('sha512-'))process.exit(1)}"
+      - name: Verify real WASM, streaming antialias FIR, 960-sample raw Opus and official FIFO
+        run: |
+          set -euo pipefail
+          cd voice-client
+          node --test test/audio-pipeline.test.mjs test/queue.test.mjs
+          echo VOICE_P1_1_REAL_AUDIO_NODE_PASS
+      - name: Set up real Google Chrome for synthetic microphone/AudioWorklet
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+      - name: Real Chrome browser synthetic Web Audio and shutdown smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chrome || command -v chromium || true)"
+          test -n "$CHROME"
+          python3 -m http.server 18762 --bind 127.0.0.1 --directory voice-client >/tmp/s3voice-static.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:18762/test/browser-smoke.html -o /dev/null; then break; fi
+            sleep 0.2
+          done
+          timeout 40s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --no-first-run --no-default-browser-check \
+            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required --virtual-time-budget=10000 \
+            --dump-dom http://127.0.0.1:18762/test/browser-smoke.html \
+            >/tmp/s3voice-chrome-result.html 2>/tmp/s3voice-chrome-stderr.log
+          grep -F 'VOICE_BROWSER_AUDIO_WORKLET_PASS' /tmp/s3voice-chrome-result.html
+          echo VOICE_P1_1_CHROME_FAKE_MIC_PASS
