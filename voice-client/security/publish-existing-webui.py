@@ -349,7 +349,8 @@ def main():
         return
     if os.geteuid() != 0:
         raise RuntimeError("ROOT_REQUIRED")
-    PRIVATE.mkdir(exist_ok=True) if False else None  # NEVER create missing production paths
+    if not PRIVATE.is_dir() or PRIVATE.is_symlink():
+        raise RuntimeError("ORIGINAL_PRIVATE_DIRECTORY_UNAVAILABLE")
     lock_file = PRIVATE / "new-voice-existing-route.lock"
     if lock_file.is_symlink():
         raise RuntimeError("LOCK_SYMLINK")
