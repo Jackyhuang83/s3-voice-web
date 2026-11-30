@@ -276,6 +276,14 @@ def main():
                         negative = [
                             dict(),  # no Cookie
                             dict(cookie="CI_NOT_AN_ACTIVE_SESSION"),
+                            # Open WebUI's native login cookie is NOT the
+                            # existing legacy __Host-s3voice session.
+                            dict(extra={"Cookie": "token=CI_FAKE_OPENWEBUI_JWT"}),
+                            dict(extra={"Cookie": "owui-session=CI_FAKE_OPENWEBUI_SESSION"}),
+                            # Cloudflare Access cookies/headers alone also
+                            # do not satisfy the existing owner Auth service.
+                            dict(extra={"Cookie": "CF_Authorization=CI_FAKE_ACCESS_JWT"}),
+                            dict(extra={"Cf-Access-Jwt-Assertion": "CI_FAKE_ACCESS_JWT"}),
                             dict(cookie=session_a, origin=None),
                             dict(cookie=session_a, origin="https://hostile.example.test"),
                             dict(cookie=session_a, method="POST"),
@@ -348,6 +356,7 @@ def main():
                         print("VOICE_P2_1_HEADER_SPOOFING_DROPPED_BEFORE_UPSTREAM_PASS")
                         print("VOICE_P2_1_LEGACY_AUTH_TO_SYNTHETIC_WS_101_HELLO_PASS")
                         print("VOICE_P2_1_LOGOUT_RECONNECT_403_PASS")
+                        print("VOICE_P2_1_NATIVE_OPENWEBUI_AND_ACCESS_COOKIE_NOT_LEGACY_AUTH_PASS")
                         print("VOICE_P2_1_CROSS_BROWSER_COOKIE_BINDING_NOT_PROVEN")
                         print("VOICE_P2_1_LIVE_CADDY_AUTH_CLOUDFLARE_UNVERIFIED")
             finally:
