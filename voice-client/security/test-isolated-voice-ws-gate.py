@@ -152,7 +152,7 @@ def http_probe(port, path):
         assert b"\r\n\r\n" in result, "missing HTTP headers"
         head, body = result.split(b"\r\n\r\n", 1)
         status = int(head.split(b"\r\n", 1)[0].split()[1])
-        return status, body
+        return status, body, head
 
 
 def main():
@@ -267,7 +267,7 @@ def main():
                         static_response = http_probe(edge_port, "/voice/")
                         assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in static_response[1], (
                             "synthetic static fixture unexpected: status=" + str(static_response[0]) +
-                            " payload=" + repr(static_response[1][:250]))
+                            " payload=" + repr(static_response[1][:250]) + " synthetic_headers=" + repr(static_response[2][:300]))
                         assert http_probe(edge_port, "/voice/style.css")[0] == 200
                         assert http_probe(edge_port, "/webui/")[0] == 403
                         assert http_probe(edge_port, "/")[0] == 403
