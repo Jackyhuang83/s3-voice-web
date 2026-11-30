@@ -68,32 +68,41 @@ Object.defineProperty(navigator.mediaDevices,'getUserMedia',{
   value:async()=>dest.stream
 });
 
-// In headless Chrome the original gain(0) output graph can be optimized
-// away, leaving actual Worklet callbacks unobservable. Preserve and load the
-// ORIGINAL Worklet and native AudioNode graph, but inject deterministic
-// synthetic 960-sample frames through its main-thread MessagePort ONLY in CI.
-// This tests the original encoder/decoder/WSS/TTS logic, not physical mic IO;
-// the independent P1 Chrome gate covers native Worklet/getUserMedia.
-const NativeWorkletNode=window.AudioWorkletNode;
-window.AudioWorkletNode=class extends NativeWorkletNode {
+// CI isolates the ORIGINAL 2026 XiaoZhi session/Opus/player against a
+// deterministic 960-sample main-thread Worklet port. Headless --dump-dom
+// cannot reliably await browser audioWorklet.addModule() under virtual time;
+// the separate P1 Chrome gate tests actual native Worklet/getUserMedia.
+// Use a REAL WebAudio GainNode in the existing audio graph (not a JS player).
+const NativeAudioContext=window.AudioContext;
+window.AudioContext=class extends NativeAudioContext {
+  constructor(...args){
+    super(...args);
+    Object.defineProperty(this,'audioWorklet',{
+      configurable:true, value:{addModule:async()=>{}}
+    });
+  }
+};
+window.AudioWorkletNode=class extends GainNode {
   constructor(ctx,name){
-    super(ctx,name);
-    const realSend=this.port.postMessage.bind(this.port);
-    let timer=null, tick=0;
-    this.port.postMessage=message=>{
-      realSend(message);
-      if(message?.type==='stop'){
-        clearInterval(timer);timer=null;
-      }
-      if(message?.type==='start'&&!timer){
-        timer=setInterval(()=>{
-          if(typeof this.port.onmessage!=='function')return;
-          const pcm=new Int16Array(960);
-          for(let i=0;i<pcm.length;i++){
-            pcm[i]=Math.round(1600*Math.sin(2*Math.PI*440*(tick++)/16000));
-          }
-          this.port.onmessage({data:{type:'frame',data:pcm}});
-        },55);
+    super(ctx);
+    if(name!=='s3-voice-mic')throw new Error('unexpected original Worklet name');
+    let timer=null,tick=0;
+    this.port={
+      onmessage:null,
+      postMessage:message=>{
+        if(message?.type==='stop'){
+          clearInterval(timer);timer=null;
+        }
+        if(message?.type==='start'&&!timer){
+          timer=setInterval(()=>{
+            if(typeof this.port.onmessage!=='function')return;
+            const pcm=new Int16Array(960);
+            for(let i=0;i<pcm.length;i++){
+              pcm[i]=Math.round(1600*Math.sin(2*Math.PI*440*(tick++)/16000));
+            }
+            this.port.onmessage({data:{type:'frame',data:pcm}});
+          },55);
+        }
       }
     };
   }
