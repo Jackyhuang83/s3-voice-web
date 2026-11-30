@@ -5,6 +5,12 @@ const result = document.createElement('pre');
 result.id = 'ownerAuthSmoke';
 result.textContent = 'VOICE_P2_1_OWNER_LOGIN_UI_PENDING';
 document.body.append(result);
+window.addEventListener('error', ev => {
+  result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_FAIL error '+String(ev.message).slice(0,120);
+});
+window.addEventListener('unhandledrejection', ev => {
+  result.textContent='VOICE_P2_1_OWNER_LOGIN_UI_FAIL rejected '+String(ev.reason).slice(0,120);
+});
 
 let authorized = false, micAttempts = 0, sessions = 0;
 const client = {
