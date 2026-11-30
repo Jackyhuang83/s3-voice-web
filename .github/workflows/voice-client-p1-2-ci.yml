@@ -65,9 +65,14 @@ jobs:
           assert '"libopus-wasm"' in html and '"@audio/resample-polyphase"' in html
           marker='<script type="module" src="./src/voice-ui.mjs"></script>'
           assert marker in html
+          observer = ('<div id="scenarioEvidence">VOICE_P1_2_CHROME_SESSION_PENDING</div>'
+              '<script>'
+              "window.addEventListener('error',e=>document.getElementById('scenarioEvidence').textContent='VOICE_P1_2_CHROME_SESSION_FAIL '+String(e.message).slice(0,130));"
+              "window.addEventListener('unhandledrejection',e=>document.getElementById('scenarioEvidence').textContent='VOICE_P1_2_CHROME_SESSION_FAIL promise '+String(e.reason).slice(0,130));"
+              '</script>')
           Path('voice-client/dist/call-smoke.html').write_text(html.replace(
               marker,'<script type="module" src="./call-smoke.mjs"></script>').replace(
-              '</body>', '<div id="scenarioEvidence"></div></body>'
+              '</body>', observer+'</body>'
           ))
           PY
           test ! -e voice-client/dist/Dockerfile
@@ -100,6 +105,9 @@ jobs:
           if ! grep -F 'VOICE_P1_2_CHROME_TWO_TURNS_REAL_OPUS_AND_UI_PASS' /tmp/s3voice-p12-chrome-result.html; then
             echo VOICE_P1_2_BROWSER_SIMULATION_NOT_ACCEPTED
             grep -Eo 'VOICE_P1_2_CHROME_SESSION_(FAIL|PENDING)[^<]*' /tmp/s3voice-p12-chrome-result.html || true
+            grep -Eo 'VOICE_P1_2_CHROME_SESSION_(FAIL|PENDING)[^<]*' /tmp/s3voice-p12-chrome-result.html | tail -n 6 || true
+            grep -Eo 'id="callStatus"[^>]*>[^<]*|id="callPhase"[^>]*>[^<]*|id="callToggle"[^>]*>[^<]*' /tmp/s3voice-p12-chrome-result.html | tail -n 5 || true
+            tail -n 20 /tmp/s3voice-p12-static.log | sed -E 's/(\?[[:graph:]]+)//g' || true
             grep -E 'Uncaught|Failed to|Refused to|404|SyntaxError|TypeError|NetworkError' /tmp/s3voice-p12-chrome-stderr.log | tail -n 15 || true
             exit 1
           fi
