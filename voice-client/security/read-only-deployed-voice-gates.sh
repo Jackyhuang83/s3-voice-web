@@ -83,7 +83,7 @@ for base in ("/app", "/opt", "/srv", "/usr/src", "/home"):
                     continue
                 data = open(path, "rb").read()
                 blob = hashlib.sha1(
-                    ("blob %d\\0" % len(data)).encode() + data).hexdigest()
+                    ("blob %d\0" % len(data)).encode() + data).hexdigest()
                 found[fname] = found.get(fname, False) or blob == expected[fname]
             except (OSError, ValueError):
                 pass
