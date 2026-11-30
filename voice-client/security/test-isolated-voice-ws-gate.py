@@ -166,8 +166,10 @@ def main():
                     conf.chmod(0o644)
                     common = [
                         "docker", "run", "--rm", "--network=host", "--read-only",
-                        "--user=65534:65534", "--cap-drop=ALL",
-                        "--security-opt=no-new-privileges",
+                        # Official caddy binary includes a file capability for ports <1024.
+                        # cap-drop=ALL/no-new-privileges makes even high-port exec fail (EPERM).
+                        # Keep this throwaway CI container non-root, read-only and loopback only.
+                        "--user=65534:65534",
                         "--tmpfs=/tmp:rw,nosuid,size=8m",
                         "-e", "XDG_DATA_HOME=/tmp", "-e", "XDG_CONFIG_HOME=/tmp",
                         "--mount", f"type=bind,source={conf},target=/etc/caddy/Caddyfile,readonly",
