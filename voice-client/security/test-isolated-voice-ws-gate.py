@@ -199,7 +199,6 @@ def main():
                     static_root.mkdir(mode=0o755)
                     (static_root / "index.html").write_text("CI_PUBLIC_VOICE_STATIC_ONLY", encoding="utf-8")
                     (static_root / "style.css").write_text("/* CI_PUBLIC_ONLY */", encoding="utf-8")
-                    (static_root / "secret.key").write_text("NOT_AN_ACTUAL_SECRET", encoding="utf-8")
                     for file in static_root.iterdir():
                         file.chmod(0o644)
                     common = [
@@ -265,7 +264,10 @@ def main():
                         assert probe(edge_port, cookie=session_a, path="/voice/ws/") in (403, 404)
                         assert ota.calls == 0 and ws.upgrades == 0, "denied requests reached upstream"
                         assert http_probe(edge_port, "/voice/")[0] == 200
-                        assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in http_probe(edge_port, "/voice/")[1]
+                        static_response = http_probe(edge_port, "/voice/")
+                        assert b"CI_PUBLIC_VOICE_STATIC_ONLY" in static_response[1], (
+                            "synthetic static fixture unexpected: status=" + str(static_response[0]) +
+                            " payload=" + repr(static_response[1][:250]))
                         assert http_probe(edge_port, "/voice/style.css")[0] == 200
                         assert http_probe(edge_port, "/webui/")[0] == 403
                         assert http_probe(edge_port, "/")[0] == 403
