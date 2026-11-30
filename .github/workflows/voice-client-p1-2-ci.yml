@@ -106,7 +106,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             git fetch origin "${{ github.base_ref }}" --depth=1
             git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/voice-p12-files
-            if grep -Ev '^voice-client/|^\.github/workflows/voice-client-p1-2-ci\.yml$' /tmp/voice-p12-files; then
+            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci)\.yml$' /tmp/voice-p12-files; then
               echo VOICE_P1_2_FORBIDDEN_PRODUCTION_CHANGE
               exit 1
             fi
