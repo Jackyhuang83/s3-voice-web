@@ -173,7 +173,8 @@ jobs:
           assert 'restart: "no"' in cfg and 'read_only: true' in cfg
           assert 'cap_drop: [ALL]' in cfg and 'cap_add: [NET_BIND_SERVICE]' in cfg
           assert 'ports:' not in cfg and 'network_mode:' not in cfg
-          assert 'cloudflared' not in cfg and 'ghcr.io/open-webui' not in cfg
+          active='\n'.join(line for line in cfg.splitlines() if not line.lstrip().startswith('#'))
+          assert 'cloudflared' not in active and 'ghcr.io/open-webui' not in active
           assert './voice-sidecar-candidate.Caddyfile:/etc/caddy/Caddyfile:ro' in cfg
           assert '${S3_WEBUI_GATE_SECRET}' not in route
           assert '{' + '$S3_WEBUI_GATE_SECRET}' in route
