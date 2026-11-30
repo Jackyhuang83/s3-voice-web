@@ -325,6 +325,8 @@ jobs:
             echo VOICE_P2_1_REUSED_ORIGINAL_XIAOZHI_CHROME_NOT_ACCEPTED
             grep -Eo 'VOICE_LEGACY_CHROME_(FAIL|PENDING)[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 6 || true
             grep -Eo 'id="voiceStatus"[^>]*>[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 3 || true
+            grep -E 'Refused to|Failed to|SyntaxError|TypeError|Uncaught|module|404' /tmp/s3voice-legacy-chrome-stderr.log | tail -n 18 || true
+            tail -n 25 /tmp/s3voice-p12-static.log | sed -E 's/(\?[[:graph:]]+)//g' || true
             exit 1
           fi
           echo VOICE_P2_1_ORIGINAL_WORKLET_OPUS_PROTOCOL_REAL_CHROME_PASS
