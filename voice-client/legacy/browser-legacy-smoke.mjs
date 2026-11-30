@@ -68,6 +68,37 @@ Object.defineProperty(navigator.mediaDevices,'getUserMedia',{
   value:async()=>dest.stream
 });
 
+// In headless Chrome the original gain(0) output graph can be optimized
+// away, leaving actual Worklet callbacks unobservable. Preserve and load the
+// ORIGINAL Worklet and native AudioNode graph, but inject deterministic
+// synthetic 960-sample frames through its main-thread MessagePort ONLY in CI.
+// This tests the original encoder/decoder/WSS/TTS logic, not physical mic IO;
+// the independent P1 Chrome gate covers native Worklet/getUserMedia.
+const NativeWorkletNode=window.AudioWorkletNode;
+window.AudioWorkletNode=class extends NativeWorkletNode {
+  constructor(ctx,name){
+    super(ctx,name);
+    const realSend=this.port.postMessage.bind(this.port);
+    let timer=null, tick=0;
+    this.port.postMessage=message=>{
+      realSend(message);
+      if(message?.type==='stop'){
+        clearInterval(timer);timer=null;
+      }
+      if(message?.type==='start'&&!timer){
+        timer=setInterval(()=>{
+          if(typeof this.port.onmessage!=='function')return;
+          const pcm=new Int16Array(960);
+          for(let i=0;i<pcm.length;i++){
+            pcm[i]=Math.round(1600*Math.sin(2*Math.PI*440*(tick++)/16000));
+          }
+          this.port.onmessage({data:{type:'frame',data:pcm}});
+        },55);
+      }
+    };
+  }
+};
+
 let rounds=0,binaryFrames=0,decodedPackets=0,listenStarts=0,sourceSockets=[];
 class FakeXiaoZhiWS {
   static OPEN=1;
