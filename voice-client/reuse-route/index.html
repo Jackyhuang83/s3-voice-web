@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <meta name="color-scheme" content="light"/>
+  <meta name="referrer" content="no-referrer"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"/>
+  <title>S3-Voice AI 助手 · 连续语音</title>
+  <link rel="stylesheet" href="/webui/app.css"/>
+  <script defer src="/webui/app.js"></script>
+  <script type="module" src="/webui/audio-ui.mjs"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <a href="/" class="back" aria-label="返回 Open WebUI">← 返回文字聊天</a>
+      <strong class="brand">S3-Voice AI 助手</strong>
+    </header>
+    <main class="main">
+      <div class="intro">
+        <div class="orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M12 15a3 3 0 003-3V5a3 3 0 00-6 0v7a3 3 0 003 3zM6 10v2a6 6 0 0012 0v-2M12 18v4m-4 0h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h1>连续语音聊天</h1>
+        <p>原有小智语音服务 · 自动识别、连续对话、语音回答</p>
+        <p class="compatibility">Chrome 优先 · Safari 备用</p>
+      </div>
+      <section id="loginView" class="owner-auth" aria-label="原有语音服务登录" hidden>
+        <h2>连接语音服务</h2>
+        <p>使用原来的语音服务访问密码，不需要新建账户。</p>
+        <form id="loginForm" autocomplete="off">
+          <label for="ownerPassword">原有语音服务访问密码</label>
+          <input id="ownerPassword" type="password" minlength="1" maxlength="512"
+                 autocomplete="current-password" required/>
+          <button id="loginBtn" type="submit">登录语音助手</button>
+        </form>
+        <p id="loginError" class="error" role="alert"></p>
+      </section>
+      <div class="owner-session" id="ownerSessionBar" hidden>
+        <span>已连接语音服务</span>
+        <button id="logoutBtn" type="button" hidden>退出</button>
+      </div>
+      <section id="chatView" class="legacy-call" hidden aria-label="连续语音">
+        <div id="voiceStatus" role="status" aria-live="polite">点击麦克风开始连续语音</div>
+        <div id="voiceMetrics" aria-live="off" hidden></div>
+        <button id="voiceButton" type="button" aria-pressed="false" disabled>开始连续语音</button>
+        <p class="legacy-note">AI 语音回答结束后可继续说话，无需再次点击。</p>
+      </section>
+    </main>
+    <footer class="footer">关闭通话或切换后台会停止麦克风。</footer>
+  </div>
+</body>
+</html>
