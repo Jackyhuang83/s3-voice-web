@@ -136,7 +136,7 @@ def probe(port, *, path="/voice/ws", method="GET", cookie=None, origin=ORIGIN, e
         return status
 
 def http_probe(port, path):
-    req = ("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").encode("ascii")
+    req = ("GET " + path + f" HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").encode("ascii")
     with socket.create_connection(("127.0.0.1", port), timeout=4) as sock:
         sock.settimeout(4)
         sock.sendall(req)
