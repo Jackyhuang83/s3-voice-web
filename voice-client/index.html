@@ -6,7 +6,15 @@
   <meta name="color-scheme" content="light"/>
   <title>S3-Voice AI 助手 · 连续语音</title>
   <link rel="stylesheet" href="./style.css"/>
-  <script type="module" src="./app.mjs"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "libopus-wasm": "./vendor/libopus-wasm.js",
+        "@audio/resample-polyphase": "./vendor/resample-polyphase.js"
+      }
+    }
+  </script>
+  <script type="module" src="./src/voice-ui.mjs"></script>
 </head>
 <body>
   <div class="shell">
