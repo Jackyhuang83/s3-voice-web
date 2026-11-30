@@ -142,3 +142,22 @@
 - Open WebUI 容器只能记录**不可逆哈希指纹**作为之后 P2-2 上线前/后的比对基准；文字、图片、Whisper、DDGS 真正功能回归仍须独立验收。
 
 **生产门禁仍 BLOCKED：** Auth 与 Open WebUI 共享登录未证实、实际 Caddy/Cloudflare 路由未证实、真实跨会话 403/合法 WSS 101 未证实、Open WebUI 功能不回归未证实。不得合并 PR #24 或领取 P2-1 的 15%，专项仍 50/100。
+
+
+## 十、2026-11-30 首次真实部署结果及漏检纠正
+
+用户执行了先前的一次性只读 `read-only-deployed-voice-gates.sh`，得到以下**真实运行环境的观察值**（所有敏感值均未提供）：
+
+- Docker、`s3-voice-webui-auth`、Caddy 边缘候选容器与 Open WebUI 均在运行。
+- 采集到 Open WebUI 容器不可逆基线指纹，可在后续 P2-2 对比；出于公开仓库最小暴露原则，此文档不保存该指纹原值。
+- 旧 `/webui/ws` 与认证标记出现在候选 Caddyfile 适配后的结构中；新的精确 `/voice/ws` 路由未出现。**未上线新 WebSocket 路径。**
+- 旧 Auth 文件指纹为 `NOT_FOUND`；**该结果不具有否定意义：确认历史官方部署示例 `deploy/ai/webui/docker-compose.production.example.yml` 的认证容器工作目录为 `/project`、只读挂载 `/opt/s3-voice-webui/src:/project:ro`，入口脚本是 `/project/tools/ai/webui_auth.py`。原检查只搜索 `/app`、`/opt`、`/srv`、`/usr/src`、`/home`，确实漏掉 `/project`。** 该事实仅证明扫描范围错误，不能证明当前生产容器使用完全相同的部署目录和源码。
+- 生效的 Caddy JSON、Open WebUI 与旧 Auth 会话互通、Cloudflare Access 保护范围、生产合法 101 / 非法 403、Open WebUI 功能不回归全部未证实。
+
+在同一个 PR #24 中更正扫描缺陷，不扩大自研范围：
+1. 定点检查 `/project/tools/ai/webui_auth.py`、`webui_text.py` 的 Git blob 固定字节指纹，并分别输出 `PROJECT_SOURCE` 和综合 `FILE_FINGERPRINT` 的安全枚举结果；找不到仍返回 NOT_FOUND/UNVERIFIED。
+2. 只读 `docker inspect` 检查真实 Auth 声明入口是否为历史脚本、`/project` 是否只读挂载；绝不展示 Docker 环境变量/挂载源宿主机路径/启动命令原文。
+3. 据 [Caddy 官方管理 API](https://caddyserver.com/docs/api) 文档，**只有管理 API 已启用时**，从 Caddy 自身容器中向回环 `127.0.0.1:2019` 发起一条只读 `GET /config/`，直接核对活动配置路径。仅输出路径是否存在，不打印 JSON、Token、路由域名；禁用代理环境。未开启的服务则返回 UNVERIFIED，**禁止为了核查而开启或修改它**。
+4. 额外对包含的主 Python 与嵌入式扫描 Python 做 CI 静态编译核验，保持原有 Caddy 实例 101/403 和 Chrome 模拟对话回归。
+
+**仍然 PRODUCTION ACCESS BLOCKED：** 新路径不存在，且实际身份与 Cloudflare 保护/实机 WSS 未验收。不得部署、重新启动现有 Auth/Caddy/Cloudflare/Open WebUI/4B、合并 PR #24 或给 P2-1 加权完成分数。专项继续 50/100。
