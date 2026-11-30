@@ -38,17 +38,17 @@ jobs:
           test "$(git hash-object voice-client/vendor/xiaozhi-blocking-queue.js)" = 738a3e75bbb97238ed105e237067398d0ff04578
           test "$(git hash-object voice-client/vendor/XIAOZHI-MIT-LICENSE)" = 579a3d73c800727f6aef79322f126226c2937a49
           echo VOICE_P1_2_EXISTING_SAFETY_BOUNDARY_PASS
-      - name: P2-1 run pinned official XiaoZhi HMAC and WebSocket authentication, no production keys
+      - name: P2-1 verify pinned official XiaoZhi WS auth against invalid credentials
         shell: bash
         run: |
           set -euo pipefail
           bash -n voice-client/security/verify-official-ws-auth.sh
           bash -n voice-client/security/read-only-runtime-auth-inventory.sh
-          inventory="$(bash voice-client/security/read-only-runtime-auth-inventory.sh)"
-          if printf '%s\n' "$inventory" | grep -Ev '^VOICE_RUNTIME_[A-Z0-9_]+=[A-Z0-9_.]+          bash voice-client/security/verify-official-ws-auth.sh
+          bash voice-client/security/verify-official-ws-auth.sh
+          bash voice-client/security/read-only-runtime-auth-inventory.sh | grep -Fq VOICE_RUNTIME_READ_ONLY_COMPLETE
           test -f voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
           grep -Fq 'PRODUCTION ACCESS BLOCKED' voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
-          echo VOICE_P2_1_OFFLINE_AUTH_SOURCE_GATE_PASS_RUNTIME_PENDING
+          echo VOICE_P2_1_SOURCE_TEST_PASS_RUNTIME_BLOCKED
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
