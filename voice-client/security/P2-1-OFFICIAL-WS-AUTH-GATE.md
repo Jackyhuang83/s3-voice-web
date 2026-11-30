@@ -114,3 +114,31 @@
 **重要边界：** 现有原版 Auth 只有 bearer Cookie 会话校验；被复制的**仍有效** Cookie 可在同 Origin 客户端重放，不能据此宣称浏览器会话与设备密码学绑定。当前测试只证明不存在的/已注销的 Cookie 被拒绝，真正多用户或跨会话隔离能力仍待受控设计与验收；不以“使用 HMAC”掩盖此事实。
 
 **当前结论仍是 PRODUCTION ACCESS BLOCKED；Draft PR #24 不合并，P2-1 不加分，专项仍为 50/100。**
+
+
+## 九、生产登录兼容性与 Cloudflare Access 保护范围（新发现）
+
+本轮继续遵守 P2-1 阶段**已声明的源码/CI 与生产验收分离**，不增加 PR、服务器、鉴权代码或生产路由。前一轮隔离 Caddy `101/403` CI 虽然全绿，以下关键链路仍不能推定生产可用。
+
+### A. 当前 Open WebUI 的用户会话不等于历史 WebUI Auth Cookie
+
+- 固定源码 [`webui_auth.py`](https://github.com/Jackyhuang83/s3-voice-4b-proxy/blob/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai/webui_auth.py) 严格检查独立 `__Host-s3voice` Cookie 和内部状态表；它的原版 `ws_auth` 不会识别 Open WebUI 自己的 Session Token。
+- 官方 [Open WebUI HTTPS/Reverse Proxy](https://docs.openwebui.com/reference/https/) 描述 Open WebUI 使用 `token`、`owui-session` 等自身 Cookie；[官方 API/Socket 文档](https://docs.openwebui.com/reference/api-flow/) 明确其 WebSocket 接入基于自己的登录 JWT。
+- 因此独立隔离 CI 的**模拟旧 Auth Cookie**合法 101，不证明当前 Open WebUI 已登录浏览器可以连接新语音页面。新会话不应偷取 Open WebUI Token、在页面 URL/localStorage 中传递它，也不能直接把现有官方 Open WebUI 路由交给旧 Auth 解释。
+- **必须在生产只读核查** `s3-voice-webui-auth` 的实际运行源码字节与当前 Open WebUI 登录关系，方能确认是否存在成熟可复用的已登录通路。若没有，需继续寻找官方成熟的 SSO/Access 策略实现；未经批准禁止为了“路径适配”另写认证/身份同步服务。
+
+### B. Cloudflare Access 保护范围必须独立核对
+
+官方 [Application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) 明确：保护整个 hostname 与只保护某一子路径不同；在更具体路径存在独立策略时，其优先级可能覆盖父路径规则。因此 `/webui/*` 的既有保护**不能推导出** `/voice/`、`/voice/ws` 受保护。
+
+官方 [Tunnel origin parameters — Access](https://developers.cloudflare.com/tunnel/reference/origin-parameters/) 支持 `originRequest.access.required: true` 搭配 `teamName` 和 `audTag`，由 `cloudflared` 在转给源站之前验证 Access JWT。这是**成熟可复用的额外防线候选**，不是本 PR 已启用的选项。只有了解当前 Tunnel 是远程还是本地管理、当前 Access Application 的精确路径及 audience、Cloudflare 转发路由和现有保护后，才可能在隔离候选中评估；不能直接将此参数套到在用 4B/Open WebUI Tunnel 上。
+
+### C. 新增一次性只读生产盘点（不替代前端/Access 管理验证）
+
+- [`read-only-deployed-voice-gates.sh`](read-only-deployed-voice-gates.sh) 仅运行本机 `docker info/ps/inspect`、容器内**只读**代码文件 Git blob 指纹比对和 `caddy adapt` 候选文件解析，结果只有 **PRESENT/NOT_FOUND/UNVERIFIED/PINNED_SOURCE_MATCH** 等脱敏字段。
+- 脚本**不读取/打印**容器环境变量、会话 Cookie、账号、Device/Client-ID、令牌、配置文件全文或日志；不发网络请求、不触发 OTA、不进行 WS 握手、不启动/重启容器。
+- 指纹一致**只说明容器文件匹配旧源码，不能证明当前进程确实加载它**；`caddy adapt` 只说明适配器能解析文件，**不能证明它就是当前 active config**。未知路径时不得给 PASS。
+- 实际 Cloudflare Access 配置可能只存在远端 Zero Trust Dashboard，VPS 本地无法凭匿名 HTTP 状态证明保护范围。该检查维持 `UNVERIFIED` 并要求单次针对性核实。
+- Open WebUI 容器只能记录**不可逆哈希指纹**作为之后 P2-2 上线前/后的比对基准；文字、图片、Whisper、DDGS 真正功能回归仍须独立验收。
+
+**生产门禁仍 BLOCKED：** Auth 与 Open WebUI 共享登录未证实、实际 Caddy/Cloudflare 路由未证实、真实跨会话 403/合法 WSS 101 未证实、Open WebUI 功能不回归未证实。不得合并 PR #24 或领取 P2-1 的 15%，专项仍 50/100。
