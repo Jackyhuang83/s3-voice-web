@@ -192,3 +192,19 @@ Open WebUI 不可逆基线指纹再次一致（仅保存在私有用户反馈，
 - **重要限制：** AST 等价只代表所选源码的无格式结构比较，并不能证明当前 Python 进程已加载同一版本，更不能证明真实匿名 403、合法 101、跨用户隔离、现有 Open WebUI Cookie 互通、Cloudflare Access 路径覆盖或其它第三方依赖安全。即便全部 MATCH，也只可进入**后续独立候选验收**。
 
 目前 PROD BLOCKED，P2-1 保持 Draft、未合并；专项按 P0 15/15 + P1 35/35 + P2 0/30 + P3 0/20 = **50%**。原则是：先定位有效认证控制流差异，再判断最小复用范围；不得用固定历史源码替换用户的当前稳定 Auth。
+
+
+## 十三、2026-11-30 真实生产认证 AST 结果的安全边界
+
+用户在 VPS 上运行已固定的 AST 差异检查器，返回：
+
+- `VOICE_AUTH_REFERENCE=PINNED`：历史参考完整且固定校验通过。
+- `WS_GATE=MATCH`、`LOGIN_LOGOUT=MATCH`、`SESSION_CONSTANTS=MATCH`、`METHOD_SET=MATCH`、`TOPLEVEL=MATCH`：原版 WS 鉴权、Owner 登录/注销、原版会话安全常量和类方法集合的 AST 结构与当前挂载文件一致。
+- `REQUEST_ROUTING=DIFFERENT`、`HELPER=DIFFERENT`：与历史文件的差异集中在 **`do_GET` / `respond` / `deny` 组合**和 `webui_text.py`。但这些变更中究竟是哪一个方法变化、是否仍保持精确 `/internal/ws-auth` 分支，第一版比较尚不能判定。
+- `REUSE_DECISION=BLOCKED`：保持正确；不可仅据 `WS_GATE=MATCH` 推断可直接把 GitHub 隔离 Caddy 配置用于 VPS。
+
+对照历史原版源码确认：`AuthHandler.do_GET` 的第二个路由分支是 `/internal/ws-auth` → `self.ws_auth()`；之后才是模型/静态资源分支。若后续增强了 UI 模型查询或静态资源，而这个前置鉴权分支及错误响应仍字节 AST 不变，则属于可继续进行**受限候选验证**的证据；否则仍应阻断。
+
+在同一个 Draft PR #24 内对现有**只读差异比较工具**做有限精化：新增预定公共方法名的 `ROUTE_DO_GET/RESPOND/DENY`、`WS_DISPATCH_PREFIX`；对原版 helper 仅输出 `READ_CATALOG/VALIDATE_CATALOG/STATIC_TARGET/SERVE_STATIC/VISIBLE_MODELS/FORWARD_TEXT` 及顶层/公开函数集合的 MATCH/DIFFERENT/MISSING。**不输出任何生产新增的方法名称、源码、路由值、密钥、用户数据**；也不会扩展到生产 App 的登录逻辑或改变服务。CI 注入假样本，包括改写 WS 精确 dispatch 与修改 helper read_catalog，证明分支篡改和配置处理变化不能误判 MATCH。生产实际运行进程和 Cloudflare Access 仍未通过独立门禁。
+
+P2-1 依旧 Draft、尚未满足生产 403/101/跨会话 Access 策略验收，专项整体 50/100；**无生产部署、更无修改原有稳定 Auth/Open WebUI**。
