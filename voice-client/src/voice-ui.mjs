@@ -136,7 +136,9 @@ button.addEventListener('click', async () => {
   } finally {
     button.textContent = session.active ? '结束通话' : '开始连续语音';
     button.setAttribute('aria-pressed', String(session.active));
-    button.disabled = false;
+    // A pending media-start completion must never re-enable a call after
+    // owner logout or session expiry; server-side WSS still checks Cookie.
+    button.disabled = !ownerAuthorized || ownerBusy;
   }
 });
 window.addEventListener('pagehide', () => { void session.stop(); });
