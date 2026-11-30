@@ -210,8 +210,10 @@ def main():
                         "docker", "run", "--rm", "--network=host", "--read-only",
                         # Official caddy binary includes a file capability for ports <1024.
                         # cap-drop=ALL/no-new-privileges makes even high-port exec fail (EPERM).
-                        # Keep this throwaway CI container non-root, read-only and loopback only.
-                        "--user=65534:65534",
+                        # Match opt-in Compose capability bounding set, nonroot UID and read-only mount.
+                        "--user=1000:1000",
+                        "--cap-drop=ALL", "--cap-add=NET_BIND_SERVICE",
+                        "--security-opt=no-new-privileges",
                         "--tmpfs=/tmp:rw,nosuid,size=8m",
                         "-e", "XDG_DATA_HOME=/tmp", "-e", "XDG_CONFIG_HOME=/tmp",
                         "-e", f"VOICE_LISTEN_ADDR=http://127.0.0.1:{edge_port}",
@@ -227,7 +229,9 @@ def main():
                     # same unprivileged UID used by the actual Caddy test.
                     readable = subprocess.run([
                         "docker", "run", "--rm", "--read-only",
-                        "--user=65534:65534",
+                        "--user=1000:1000",
+                        "--cap-drop=ALL", "--cap-add=NET_BIND_SERVICE",
+                        "--security-opt=no-new-privileges",
                         "--mount", f"type=bind,source={static_root},target=/srv/voice,readonly",
                         "--entrypoint", "/bin/sh", IMAGE, "-c",
                         "id; ls -ld /srv /srv/voice; ls -la /srv/voice; test -r /srv/voice/index.html && test -r /srv/voice/style.css"
