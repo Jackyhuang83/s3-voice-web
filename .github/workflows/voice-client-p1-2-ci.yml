@@ -243,7 +243,7 @@ jobs:
             "https://codeload.github.com/Jackyhuang83/s3-voice-web/tar.gz/$pinned" \
             -o /tmp/ci-new-voice-pinned-source.tar.gz
           tar -tzf /tmp/ci-new-voice-pinned-source.tar.gz | \
-            grep -Fq "s3-voice-web-$pinned/voice-client/legacy/index.html"
+            grep -Fx "s3-voice-web-$pinned/voice-client/legacy/index.html" >/dev/null
           echo NEW_VOICE_PINNED_PUBLIC_SOURCE_ARCHIVE_STRUCTURE_PASS
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
