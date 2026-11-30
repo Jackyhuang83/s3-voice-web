@@ -29,6 +29,22 @@
         <p>使用已有小智语音服务，自动识别并以声音回答。</p>
         <p class="compatibility">Chrome 优先 · Safari 备用</p>
       </div>
+      <section id="ownerAuthPanel" class="owner-auth" aria-label="语音服务登录">
+        <h2>语音服务访问验证</h2>
+        <p>连续语音复用原有小智服务的独立访问会话。已有 Open WebUI 登录不会自动代替此验证。</p>
+        <form id="ownerAuthForm" autocomplete="off">
+          <label for="ownerSecret">原有语音服务访问密码</label>
+          <input id="ownerSecret" type="password" minlength="1" maxlength="512"
+            autocomplete="current-password" required aria-describedby="ownerAuthStatus"/>
+          <button id="ownerAuthSubmit" type="submit">验证并开启语音</button>
+        </form>
+        <p id="ownerAuthStatus" role="status" aria-live="polite">正在确认已有语音会话…</p>
+        <small>密码只提交给现有 Auth 服务，不保存在此页面或浏览器存储中。</small>
+      </section>
+      <div id="ownerSessionBar" class="owner-session" hidden>
+        <span>已验证语音会话</span>
+        <button id="ownerLogout" type="button">退出语音会话</button>
+      </div>
       <div class="connection" role="status" aria-live="polite">
         <span id="callPhase" class="phase">待机</span>
         <span id="callStatus" class="status">点击下方按钮开始通话</span>
@@ -36,7 +52,7 @@
       <section id="conversation" class="conversation" aria-label="本次语音对话文字" aria-live="polite"></section>
     </main>
     <footer class="actions">
-      <button id="callToggle" type="button" aria-pressed="false">开始连续语音</button>
+      <button id="callToggle" type="button" aria-pressed="false" disabled>开始连续语音</button>
       <p>每次通话结束会关闭麦克风。本页面不会保存语音记录。</p>
     </footer>
   </div>
