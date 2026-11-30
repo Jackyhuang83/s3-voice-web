@@ -48,6 +48,60 @@
         }
     }
 
+    # A thin path alias to the EXISTING owner Auth. Method/Origin/cookie
+    # validation remains unchanged in the original AuthHandler.
+    handle /voice/api/session {
+        route {
+            request_header -Authorization
+            request_header -Device-Id
+            request_header -Client-Id
+            request_header -X-S3-Gateway-Secret
+            rewrite * /webui/api/session
+            reverse_proxy {$VOICE_AUTH_UPSTREAM} {
+                header_up -Authorization
+                header_up -Device-Id
+                header_up -Client-Id
+                header_up -X-S3-Gateway-Secret
+            }
+        }
+    }
+
+    # A thin path alias to the EXISTING owner Auth. Method/Origin/cookie
+    # validation remains unchanged in the original AuthHandler.
+    handle /voice/api/login {
+        route {
+            request_header -Authorization
+            request_header -Device-Id
+            request_header -Client-Id
+            request_header -X-S3-Gateway-Secret
+            rewrite * /webui/api/login
+            reverse_proxy {$VOICE_AUTH_UPSTREAM} {
+                header_up -Authorization
+                header_up -Device-Id
+                header_up -Client-Id
+                header_up -X-S3-Gateway-Secret
+            }
+        }
+    }
+
+    # A thin path alias to the EXISTING owner Auth. Method/Origin/cookie
+    # validation remains unchanged in the original AuthHandler.
+    handle /voice/api/logout {
+        route {
+            request_header -Authorization
+            request_header -Device-Id
+            request_header -Client-Id
+            request_header -X-S3-Gateway-Secret
+            rewrite * /webui/api/logout
+            reverse_proxy {$VOICE_AUTH_UPSTREAM} {
+                header_up -Authorization
+                header_up -Device-Id
+                header_up -Client-Id
+                header_up -X-S3-Gateway-Secret
+            }
+        }
+    }
+
     handle /voice {
         redir /voice/ 308
     }
