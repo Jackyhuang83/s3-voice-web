@@ -208,3 +208,30 @@ Open WebUI 不可逆基线指纹再次一致（仅保存在私有用户反馈，
 在同一个 Draft PR #24 内对现有**只读差异比较工具**做有限精化：新增预定公共方法名的 `ROUTE_DO_GET/RESPOND/DENY`、`WS_DISPATCH_PREFIX`；对原版 helper 仅输出 `READ_CATALOG/VALIDATE_CATALOG/STATIC_TARGET/SERVE_STATIC/VISIBLE_MODELS/FORWARD_TEXT` 及顶层/公开函数集合的 MATCH/DIFFERENT/MISSING。**不输出任何生产新增的方法名称、源码、路由值、密钥、用户数据**；也不会扩展到生产 App 的登录逻辑或改变服务。CI 注入假样本，包括改写 WS 精确 dispatch 与修改 helper read_catalog，证明分支篡改和配置处理变化不能误判 MATCH。生产实际运行进程和 Cloudflare Access 仍未通过独立门禁。
 
 P2-1 依旧 Draft、尚未满足生产 403/101/跨会话 Access 策略验收，专项整体 50/100；**无生产部署、更无修改原有稳定 Auth/Open WebUI**。
+
+
+## 十四、最终生产 AST 结果：停止源码诊断，转入隔离接入准备
+
+**本轮用户实际 VPS 执行结果（脱敏分类数据，2026-11-30）：**
+
+| 分类 | 结果 | 对 P2-1 接入的意义 |
+|---|---|---|
+| 参考源码固定性 | `REFERENCE=PINNED` | 两份公开历史代码经过 blob 完整性检查 |
+| 原版 WS gate | `WS_GATE=MATCH` | `ws_auth/Origin/Cookie/Config/State` 所选方法 AST 未变 |
+| 登录注销、常量、主模块顶层和方法集合 | 全部 `MATCH` | 原版会话及主程序核心控制结构未变 |
+| WS 受控派发前缀 | `WS_DISPATCH_PREFIX=MATCH` | 原版 `/internal/ws-auth` 的前置分支 AST 未变 |
+| 原版 `respond` 和 `deny` | 全部 `MATCH` | 原版 HTTP 响应与拒绝方法 AST 未变 |
+| 完整 `do_GET` | `DIFFERENT` | 普通 HTTP GET 路由有结构差异；**不等于 WS 授权分支变化** |
+| `webui_text.py` | 多项 `DIFFERENT`，原 `static_target=MISSING` | UI/文字/模型接口有实际变化；不得用历史 helper 覆盖生产 |
+| 原版 helper `read_catalog` | `MATCH` | 主程序加载模型目录的原版函数 AST 未变 |
+| 原版 helper `validate_catalog`、`serve_static`、`visible_models`、`forward_text`、模块顶层和函数集合 | `DIFFERENT` | 旧网页功能已演进，**不是新 WS 路由需要修改的范围** |
+| 综合 `AST_REUSE_DECISION` | `BLOCKED` | 综合源码**不完全等价**；不能宣布全模块兼容或上线 |
+
+**技术决策（仅限源码结构证据）**：现有部署的 `/internal/ws-auth` 请求分支、身份验证、Cookie、Origin、登录和 HTTP 拒绝响应都有可信的原版 AST 相等证据。后续**不再继续追查整个旧文本 UI helper 以求全文件等价**。已有文本、搜索、图片和语音转文字功能与生产源码应原封不动保留；禁止回滚其变更，也禁止新建任何自研鉴权服务。此证据足以选用**现有 Auth + 官方 Caddy `forward_auth`、`reverse_proxy`、精确路径映射**作为隔离候选路线，不足以证明已登录 Open WebUI 自动具有旧 Auth 的 `__Host-s3voice` Session，更不能证明已部署的新路径安全。
+
+**停止诊断的硬约束**：不再增加 `compare-live-auth-ast` 的细分条目；不得以进一步源码比较为理由要求用户重复在 VPS 运行脚本。归档现有诊断结论后，本 PR 剩余开发只集中在：
+1. 采用**当前已有 Auth 受控网关机制**、官方 Caddy 前置 403 与 HTTPS 同源语音入口的受控候选；所有身份头由可信 Auth 后端注入，不对旧 Auth 做源码补丁。
+2. 在隔离 CI 中集中执行无 Cookie、错误 Cookie、错误 Origin、恶意头、已注销和合法短效会话的完整 WS 101/403，持续保持旧网页及 4B 安全边界。
+3. 在正式部署门禁中一次性核实 Cloudflare Access 对 `/voice/` 与 `/voice/ws` 的真实路径保护，证明 **Open WebUI 官方登录和历史 Auth Session 并非可默认为同一个会话**；若共享登录无法通过官方成熟能力实现，不以自研适配绕过，保持候选阻塞。
+
+**明确的验收分界**：P2-1 源码结构和合成 Caddy 101/403 已有 CI 证据，但真实生产路由、Cloudflare Access 策略、浏览器有效登录及多会话负向验收尚无证据。不得修改/重启现有 Open WebUI、旧 Auth、Cloudflare、A03/A04 或 4B；不得提前合并或宣布上线。P2-1 15 点尚未获得，专项保持 **50/100**，下一步以完整隔离接入候选而非新的 VPS 脚本为交付物。
