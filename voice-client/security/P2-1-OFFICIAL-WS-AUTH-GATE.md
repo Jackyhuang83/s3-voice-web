@@ -174,3 +174,21 @@ Open WebUI 不可逆基线指纹再次一致（仅保存在私有用户反馈，
 新增精细化只读状态字段：`AUTH_MAIN_FILE`、`AUTH_HELPER_FILE` 分别报告 PINNED_MATCH、DIFFERENT、NOT_FOUND、UNREADABLE、OVERSIZE 等枚举，避免把辅助模块变更误判为认证模块变更。另有 `AUTH_STATIC_MARKERS` 使用 Python AST 仅确认旧 Auth 接口、Cookie、网关密钥和请求头等**字面标记同时存在**；即使 COMPLETE 也只是静态结构提示，不能证明运行时按期望授权、隔离浏览器会话或防重放。整个脚本不披露实际源码、Token、Cookie、身份和环境变量。
 
 **依赖次序不变：** 先在 GitHub 上把诊断 CI 跑通；实际认证行为若偏离历史版本，继续调查成熟现成实现，不自研补丁；正式接入前必须独立证实 Cloudflare Access 对语音路径的策略覆盖和原 WebUI 基线不被破坏。PR #24 仍 Draft、P2-1 未通过、专项 50/100。
+
+
+## 十二、2026-11-30 认证源码语义差异的只读分类器
+
+本轮新的用户实机盘点进一步确定 `AUTH_MAIN_FILE=DIFFERENT`、`AUTH_HELPER_FILE=DIFFERENT`、`AUTH_STATIC_MARKERS=COMPLETE`，意味着运行容器挂载的两个 Python 源码文件均存在真实字节差异，但旧接口的 AST 字面标记仍然存在。**绝不把“接口名还在”理解为认证语义相同。**
+
+通过 GitHub 仓库核对：2026-11-28/29 的多条历史 UI-v2/v3、webchat 搜索/图片分支仍保存 Git blob `6fbe982409e3cf1fefc4221304817d8ae7f7762b` 这一参考主文件；生产运行挂载的具体来源/修改内容无法从公共仓库推断，所以不能认定它一定属于哪个版本或认定它有漏洞。
+
+已新增仅供安全审计的 `compare-live-auth-ast.py` 与 `compare-live-auth-ast.sh`，不启动第二套 Auth 服务、不暴露生产源码、不让生产容器访问公网：
+
+- 从固定 GitHub 提交 `fba9f4a77a665842baade41f4c27637223e659ea` 下载**公开历史代码**到 VPS 的短期临时目录，逐字节验证两份源文件 Git blob 指纹；如失败立即终止。
+- 只在 VPS 本地使用 `docker exec s3-voice-webui-auth cat /project/tools/ai/... ` 对运行容器挂载的文件进行只读读取，字节内容只进入本机 Python 进程内存；不提交到 GitHub、不打印原文、不打印 Docker 环境或密钥、不修改容器内/持久化文件。
+- 使用 Python 标准库 `ast` 结构比较完整的原版 `Config`、`State` 和 `AuthHandler` 关键方法以及会话常量：WS 授权、Origin、Cookie、OTA 令牌桥接；Owner 登录/注销；GET 路由/响应；模块顶层表达式、函数集合、辅助模块 AST。
+- 仅输出各类 `MATCH / DIFFERENT / MISSING / UNVERIFIED`；任何关键差异都输出 `VOICE_AUTH_AST_REUSE_DECISION=BLOCKED`，不能将受控 CI 中的历史版模拟成功迁移成生产验收。
+- CI 使用两类假样本反向验收：修改 `origin_ok()` 的逻辑会触发 `WS_GATE=DIFFERENT` 与 `BLOCKED`；仅修改 `webui_text.py` 会触发 `HELPER=DIFFERENT` 与 `BLOCKED`。保持完全相同的参考样本才返回 `STATIC_EQUIVALENCE_CANDIDATE`。
+- **重要限制：** AST 等价只代表所选源码的无格式结构比较，并不能证明当前 Python 进程已加载同一版本，更不能证明真实匿名 403、合法 101、跨用户隔离、现有 Open WebUI Cookie 互通、Cloudflare Access 路径覆盖或其它第三方依赖安全。即便全部 MATCH，也只可进入**后续独立候选验收**。
+
+目前 PROD BLOCKED，P2-1 保持 Draft、未合并；专项按 P0 15/15 + P1 35/35 + P2 0/30 + P3 0/20 = **50%**。原则是：先定位有效认证控制流差异，再判断最小复用范围；不得用固定历史源码替换用户的当前稳定 Auth。
