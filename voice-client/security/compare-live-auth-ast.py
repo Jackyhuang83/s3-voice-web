@@ -125,6 +125,10 @@ def compare_constants(before, after):
             else "DIFFERENT")
 
 
+def declared_methods(tree):
+    return sorted(method_index(tree).keys())
+
+
 def module_statement_index(tree):
     # Detect top-level executable/import/assignment differences independent of
     # harmless whitespace, comments and line numbers.
@@ -171,6 +175,7 @@ def main():
         for key in GROUPS:
             print(key + "=UNVERIFIED")
         print("VOICE_AUTH_AST_SESSION_CONSTANTS=UNVERIFIED")
+        print("VOICE_AUTH_AST_METHOD_SET=UNVERIFIED")
         print("VOICE_AUTH_AST_TOPLEVEL=UNVERIFIED")
         print("VOICE_AUTH_AST_HELPER=UNVERIFIED")
         print("VOICE_AUTH_AST_REUSE_DECISION=BLOCKED")
@@ -182,6 +187,10 @@ def main():
         values[name] = compare_methods(old["main"], new["main"], methods)
     values["VOICE_AUTH_AST_SESSION_CONSTANTS"] = compare_constants(
         old["main"], new["main"])
+    values["VOICE_AUTH_AST_METHOD_SET"] = (
+        "MATCH" if declared_methods(old["main"]) == declared_methods(new["main"])
+        else "DIFFERENT"
+    )
     values["VOICE_AUTH_AST_TOPLEVEL"] = (
         "MATCH" if module_statement_index(old["main"]) ==
         module_statement_index(new["main"]) else "DIFFERENT"
@@ -194,7 +203,8 @@ def main():
         assert verdict in VERDICTS
         print(name + "=" + verdict)
     gate_keys = list(GROUPS) + [
-        "VOICE_AUTH_AST_SESSION_CONSTANTS", "VOICE_AUTH_AST_TOPLEVEL"]
+        "VOICE_AUTH_AST_SESSION_CONSTANTS", "VOICE_AUTH_AST_METHOD_SET",
+        "VOICE_AUTH_AST_TOPLEVEL", "VOICE_AUTH_AST_HELPER"]
     print("VOICE_AUTH_AST_REUSE_DECISION=" +
           ("STATIC_EQUIVALENCE_CANDIDATE"
            if all(values[k] == "MATCH" for k in gate_keys)
