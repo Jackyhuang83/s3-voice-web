@@ -136,6 +136,79 @@ def module_statement_index(tree):
             if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
 
 
+# A deliberately small detail vocabulary, all keys are from the PUBLIC baseline.
+# Never enumerate private live-only names, routes, tokens or source fragments.
+ROUTE_DETAILS = {
+    "VOICE_AUTH_ROUTE_DO_GET": ("AuthHandler", "do_GET"),
+    "VOICE_AUTH_ROUTE_RESPOND": ("AuthHandler", "respond"),
+    "VOICE_AUTH_ROUTE_DENY": ("AuthHandler", "deny"),
+}
+HELPER_DETAILS = {
+    "VOICE_AUTH_HELPER_READ_CATALOG": "read_catalog",
+    "VOICE_AUTH_HELPER_VALIDATE_CATALOG": "validate_catalog",
+    "VOICE_AUTH_HELPER_STATIC_TARGET": "static_target",
+    "VOICE_AUTH_HELPER_SERVE_STATIC": "serve_static",
+    "VOICE_AUTH_HELPER_VISIBLE_MODELS": "visible_models",
+    "VOICE_AUTH_HELPER_FORWARD_TEXT": "forward_text",
+}
+
+
+def function_index(tree):
+    return {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def helper_method_verdict(before, after, name):
+    orig, current = function_index(before), function_index(after)
+    if name not in orig:
+        return "UNVERIFIED"
+    if name not in current:
+        return "MISSING"
+    return "MATCH" if canonical(orig[name]) == canonical(current[name]) else "DIFFERENT"
+
+
+def ws_dispatch_prefix(tree):
+    """Return only the exact first route and the /internal/ws-auth arm.
+
+    All top-level statements before the initial if, or a changed first
+    branch / WS branch, fail closed. Later independent text routes may differ.
+    No private route names or code are returned from the evaluator.
+    """
+    functions = method_index(tree)
+    method = functions.get(("AuthHandler", "do_GET"))
+    if not method or len(method.body) != 1 or not isinstance(method.body[0], ast.If):
+        return None
+    first = method.body[0]
+    if len(first.orelse) != 1 or not isinstance(first.orelse[0], ast.If):
+        return None
+    ws_branch = first.orelse[0]
+    return (
+        canonical(first.test),
+        tuple(canonical(n) for n in first.body),
+        canonical(ws_branch.test),
+        tuple(canonical(n) for n in ws_branch.body),
+    )
+
+
+def ws_dispatch_verdict(before, after):
+    old = ws_dispatch_prefix(before)
+    new = ws_dispatch_prefix(after)
+    if old is None:
+        return "UNVERIFIED"
+    if new is None:
+        return "DIFFERENT"
+    return "MATCH" if old == new else "DIFFERENT"
+
+
+def helper_top_level_verdict(before, after):
+    return ("MATCH" if module_statement_index(before) ==
+            module_statement_index(after) else "DIFFERENT")
+
+
+def helper_function_set_verdict(before, after):
+    return ("MATCH" if sorted(function_index(before)) ==
+            sorted(function_index(after)) else "DIFFERENT")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reference-main", required=True)
@@ -178,6 +251,9 @@ def main():
         print("VOICE_AUTH_AST_METHOD_SET=UNVERIFIED")
         print("VOICE_AUTH_AST_TOPLEVEL=UNVERIFIED")
         print("VOICE_AUTH_AST_HELPER=UNVERIFIED")
+        for label in list(ROUTE_DETAILS) + ["VOICE_AUTH_WS_DISPATCH_PREFIX"] + list(HELPER_DETAILS) + [
+                "VOICE_AUTH_HELPER_TOPLEVEL", "VOICE_AUTH_HELPER_FUNCTION_SET"]:
+            print(label + "=UNVERIFIED")
         print("VOICE_AUTH_AST_REUSE_DECISION=BLOCKED")
         print("VOICE_AUTH_AST_ONLY_NOT_RUNTIME_ATTESTATION")
         return 0
@@ -199,6 +275,20 @@ def main():
         "MATCH" if canonical(old["helper"]) == canonical(new["helper"])
         else "DIFFERENT"
     )
+    # Fine-grained safe-only verdicts explain DIFFERENT_OR_PARTIAL, without
+    # declassifying new paths, names or code. They never override BLOCKED.
+    for label, method_name in ROUTE_DETAILS.items():
+        print(label + "=" + compare_methods(old["main"], new["main"], [method_name]))
+    print("VOICE_AUTH_WS_DISPATCH_PREFIX=" +
+          ws_dispatch_verdict(old["main"], new["main"]))
+    for label, method_name in HELPER_DETAILS.items():
+        print(label + "=" +
+              helper_method_verdict(old["helper"], new["helper"], method_name))
+    print("VOICE_AUTH_HELPER_TOPLEVEL=" +
+          helper_top_level_verdict(old["helper"], new["helper"]))
+    print("VOICE_AUTH_HELPER_FUNCTION_SET=" +
+          helper_function_set_verdict(old["helper"], new["helper"]))
+
     for name, verdict in values.items():
         assert verdict in VERDICTS
         print(name + "=" + verdict)
