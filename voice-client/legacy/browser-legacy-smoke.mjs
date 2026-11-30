@@ -116,7 +116,7 @@ try {
   input.value='CI_WRONG';
   form.requestSubmit();
   await pauseUntil(()=>document.querySelector('#ownerAuthStatus').textContent.includes('密码不正确'), 'invalid owner password');
-  if(!input.value===''||wsAttempts)throw new Error('invalid password enabled WS');
+  if(input.value!==''||wsAttempts)throw new Error('invalid password enabled WS');
   input.value='CI_ONLY_OLD_VOICE_OWNER';
   form.requestSubmit();
   await pauseUntil(()=>!view.hidden&&!voice.disabled, 'original owner login');
@@ -126,6 +126,6 @@ try {
   if(wsAttempts!==1||listenStarts!==1||decodedPackets!==6)throw new Error('legacy WSS/Opus mismatch');
   logout.click();
   await pauseUntil(()=>view.hidden&&voice.disabled&&sourceSockets.every(s=>s.closed), 'original logout resource cleanup');
-  if(authActive||!panel.hidden===false||loginAttempts!==2)throw new Error('original owner logout mismatch');
+  if(authActive||panel.hidden||loginAttempts!==2)throw new Error('original owner logout mismatch');
   marker.textContent='VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS';
 } catch(e){fail(e);}
