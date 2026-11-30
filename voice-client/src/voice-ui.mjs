@@ -1,6 +1,7 @@
 /** Minimal DOM UI for the isolated XiaoZhi voice client (not Open WebUI). */
 import { createXiaozhiVoiceSession } from './voice-session.mjs';
 
+export function mountVoiceUI({ microphoneFactory } = {}) {
 const statusEl = document.querySelector('#callStatus');
 const button = document.querySelector('#callToggle');
 const log = document.querySelector('#conversation');
@@ -13,6 +14,7 @@ const workletUrl = new URL('./pcm-capture.worklet.js', import.meta.url).pathname
 const session = createXiaozhiVoiceSession({
   wsUrl: wsUrl.toString(),
   workletUrl,
+  microphoneFactory,
   onState({phase, label}) {
     statusEl.textContent = label;
     phaseEl.textContent = phase === 'listening' ? '正在听' :
@@ -58,3 +60,6 @@ button.addEventListener('click', async () => {
 window.addEventListener('pagehide', () => { void session.stop(); });
 // Deliberately no automatic WSS reconnect or browser-stored credentials.
 // P2 must provide private same-origin auth before the /voice/ws route exists.
+
+return session;
+}
