@@ -1,0 +1,17 @@
+{
+  "name": "s3-voice-xiaozhi-audio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test:audio": "node --test test/audio-pipeline.test.mjs test/queue.test.mjs",
+    "test": "npm run test:audio"
+  },
+  "dependencies": {
+    "@audio/resample-polyphase": "1.1.1",
+    "libopus-wasm": "0.4.1"
+  }
+}
