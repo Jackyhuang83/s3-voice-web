@@ -246,8 +246,8 @@ jobs:
           from pathlib import Path
           source = Path("voice-client/security/publish-audio-queue-fix.py").read_text()
           compile(source, "audio-fifo-publisher", "exec")
-          assert 'OLD_BLOB = "65d2dfc95000f84c67d6b121955cf9801dc1400a"' in source
-          assert 'NEW_BLOB = "37d9224cfd2ceded738cbbef70885d4be9afc23a"' in source
+          assert 'OLD_BLOB = "43a19f0a5760633fccfacea4e85d69eef13c7740"' in source
+          assert 'NEW_BLOB = "aa8611b1617c4090f5f41ba10b82a99b3c4e04fe"' in source
           for term in ("AUDIO_FIFO_ORIGINAL_BACKUP_PASS",
                        "AUDIO_FIFO_AUTOMATIC_RESTORE_PASS",
                        "AUDIO_FIFO_CF_CADDY_AUTH_OPUS_UI_DOCKER_UNCHANGED_PASS",
