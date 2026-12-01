@@ -22,6 +22,8 @@ import io
 import signal
 import sys
 import time
+import re
+from urllib.parse import urlsplit
 
 def show(key, value):
     allowed = {"PASS", "YES", "NO", "UNAVAILABLE", "SKIPPED", "UNSUPPORTED",
@@ -40,7 +42,12 @@ def show(key, value):
                "SDK_INVALID_REQUEST", "SDK_ACCESS_DENIED",
                "SDK_RATE_LIMITED", "SDK_SERVER_ERROR",
                "SDK_RESPONSE_INVALID", "MISSING_UPSTREAM_HELPER",
-               "LOCAL_COMPAT_ERROR", "UNCLASSIFIED"}
+               "LOCAL_COMPAT_ERROR", "UNCLASSIFIED",
+               "OPENAI_LOW", "QWEN_NO_THINK", "DEEPSEEK_NO_THINK",
+               "OFFICIAL_DIRECT", "RELAY_UNVERIFIED", "ALLOWLIST_MATCH",
+               "BLOCKED_UNSUPPORTED_MODEL", "BLOCKED_ALREADY_APPLIED",
+               "PRELIMINARY_FASTER", "NOT_FASTER", "INSUFFICIENT_DATA",
+               "PROVIDER_ERROR", "ONE_PER_VARIANT"}
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = f"{value:.3f}" if isinstance(value, float) else str(value)
     if value not in allowed and not value.replace('.', '', 1).isdigit():
@@ -232,7 +239,7 @@ def classify_stream_exception(exc):
         return 'SDK_API_ERROR'
     return 'UNCLASSIFIED'
 
-def trace_official_raw_stream(lcfg):
+def trace_official_raw_stream(lcfg, request_options=None):
     # Use the exact upstream SDK object and model/provider configuration,
     # preserving existing supported thinking policy when available. Older
     # official images can lack _apply_thinking_disabled despite same tag name.
@@ -262,6 +269,13 @@ def trace_official_raw_stream(lcfg):
             policy_status = 'PRESENT'
         else:
             raise AttributeError('incompatible official provider policy')
+        if request_options:
+            for key, value in request_options.items():
+                if key == 'extra_body':
+                    prior = params.get('extra_body') or {}
+                    params['extra_body'] = {**prior, **value}
+                else:
+                    params[key] = value
         phase = 'STREAM_OPEN'
         started = time.monotonic()
         stream = client.chat.completions.create(**params)
@@ -289,6 +303,112 @@ def trace_official_raw_stream(lcfg):
             phase, classify_stream_exception(exc), http_status
         ) from None
 
+
+
+def choose_official_low_policy(lcfg):
+    """Exact documented model-ID allowlist. No guessing on opaque aliases."""
+    model = str(lcfg.get('model_name') or '').lower().strip()
+    base = str(lcfg.get('base_url') or lcfg.get('url') or '')
+    try:
+        host = (urlsplit(base).hostname or '').lower()
+    except ValueError:
+        host = ''
+    openai_ids = {
+        'gpt-5.5', 'gpt-5.6', 'gpt-6-sol', 'gpt-6-astra',
+        'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6.2-sol',
+        'gpt-6.2-astra',
+    }
+    qwen_ids = {
+        'qwen3.6-plus', 'qwen3.6-plus-2026-04-02',
+        'qwen3.6-flash', 'qwen3.6-flash-2026-04-16',
+        'qwen3.7-plus', 'qwen3.7-plus-2026-05-26',
+        'qwen3.7-flash', 'qwen3.7-flash-2026-07-15',
+        'qwen3.7-max', 'qwen3.8-max', 'qwen3.8-max-0902',
+        'qwen3.8-flash', 'qwen4-max',
+    }
+    deepseek_ids = {'deepseek-flash', 'deepseek-v4-pro'}
+    if model in openai_ids:
+        variant = {'reasoning_effort': 'low'}
+        label = 'OPENAI_LOW'
+        official = host == 'api.openai.com'
+        already = False
+    elif model in qwen_ids:
+        variant = {'extra_body': {'enable_thinking': False}}
+        label = 'QWEN_NO_THINK'
+        official = host == 'dashscope.aliyuncs.com' or host == 'dashscope-intl.aliyuncs.com' or host.endswith('.maas.aliyuncs.com')
+        already = official
+    elif model in deepseek_ids:
+        variant = {'extra_body': {'thinking': {'type': 'disabled'}}}
+        label = 'DEEPSEEK_NO_THINK'
+        official = host == 'api.deepseek.com'
+        already = official
+    else:
+        return None
+    return {
+        'label': label,
+        'variant': variant,
+        'transport': 'OFFICIAL_DIRECT' if official else 'RELAY_UNVERIFIED',
+        # Official XiaoZhi adapter auto-injects no-thinking on supported
+        # native direct provider endpoints, so testing it twice is wasteful.
+        'already': already,
+    }
+
+def compare_official_low(lcfg):
+    """Two isolated matched short SDK requests; NEVER change live YAML."""
+    plan = choose_official_low_policy(lcfg)
+    if plan is None:
+        show('AB_API_REQUEST_LIMIT', 0)
+        show('AB_STATUS', 'BLOCKED_UNSUPPORTED_MODEL')
+        return
+    show('AB_POLICY', plan['label'])
+    show('AB_TRANSPORT', plan['transport'])
+    if plan['already']:
+        show('AB_API_REQUEST_LIMIT', 0)
+        show('AB_STATUS', 'BLOCKED_ALREADY_APPLIED')
+        return
+    show('AB_API_REQUEST_LIMIT', 2)
+    report = []
+    for name, overrides in [('BASELINE', None), ('LOW', plan['variant'])]:
+        bounded_alarm()
+        try:
+            # Protect stdout/stderr from provider logs, exceptions and prompts.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                stat, _policy = trace_official_raw_stream(lcfg, overrides)
+            report.append(stat)
+            if stat.get('first_event') is not None:
+                show('AB_' + name + '_FIRST_EVENT_S', round(stat['first_event'], 3))
+            if stat.get('first_plain') is not None:
+                show('AB_' + name + '_FIRST_PLAIN_S', round(stat['first_plain'], 3))
+            if stat.get('first_clause') is not None:
+                show('AB_' + name + '_FIRST_CLAUSE_S', round(stat['first_clause'], 3))
+            show('AB_' + name + '_DIAGNOSIS', stat['verdict'])
+        except SafeStreamFailure as exc:
+            show('AB_' + name + '_ERROR_PHASE', exc.phase)
+            show('AB_' + name + '_ERROR_CLASS', exc.category)
+            if exc.http_status is not None:
+                show('AB_' + name + '_HTTP_STATUS', exc.http_status)
+            show('AB_STATUS', 'PROVIDER_ERROR')
+            return
+        except TimeoutError:
+            show('AB_' + name + '_ERROR_CLASS', 'SDK_TIMEOUT')
+            show('AB_STATUS', 'PROVIDER_ERROR')
+            return
+        except Exception:
+            show('AB_' + name + '_ERROR_CLASS', 'UNCLASSIFIED')
+            show('AB_STATUS', 'PROVIDER_ERROR')
+            return
+        finally:
+            signal.alarm(0)
+    base = report[0].get('first_plain')
+    low = report[1].get('first_plain')
+    if base is None or low is None:
+        show('AB_DECISION', 'INSUFFICIENT_DATA')
+    elif low <= 8.0 and low <= base - 3.0:
+        show('AB_DECISION', 'PRELIMINARY_FASTER')
+    else:
+        show('AB_DECISION', 'NOT_FASTER')
+    show('AB_SAMPLE_SCOPE', 'ONE_PER_VARIANT')
+    show('AB_STATUS', 'PASS')
 
 def emit_trace(metrics):
     for key, value in (
@@ -323,6 +443,13 @@ def main():
     llm_ok, tts_ok, lcfg, tcfg = audit(c)
     if mode == '--audit':
         show('API_REQUESTS', 0)
+        return
+    if mode == '--compare-low':
+        if not llm_ok:
+            show('AB_STATUS', 'BLOCKED_UNSUPPORTED_MODEL')
+            show('AB_API_REQUEST_LIMIT', 0)
+            return
+        compare_official_low(lcfg)
         return
     if mode == '--trace-stream':
         if not llm_ok:
@@ -423,6 +550,15 @@ REPORT_KEYS = {
     'RAW_FIRST_PUNCTUATION_S', 'RAW_EVENT_COUNT',
     'RAW_REASONING_EVENT_COUNT', 'RAW_TEXT_EVENT_COUNT',
     'RAW_THINK_TAG_SEEN', 'RAW_DIAGNOSIS',
+    'AB_POLICY', 'AB_TRANSPORT', 'AB_API_REQUEST_LIMIT',
+    'AB_STATUS', 'AB_DECISION', 'AB_SAMPLE_SCOPE',
+    'AB_BASELINE_FIRST_EVENT_S', 'AB_BASELINE_FIRST_PLAIN_S',
+    'AB_BASELINE_FIRST_CLAUSE_S', 'AB_BASELINE_DIAGNOSIS',
+    'AB_BASELINE_ERROR_PHASE', 'AB_BASELINE_ERROR_CLASS',
+    'AB_BASELINE_HTTP_STATUS', 'AB_LOW_FIRST_EVENT_S',
+    'AB_LOW_FIRST_PLAIN_S', 'AB_LOW_FIRST_CLAUSE_S',
+    'AB_LOW_DIAGNOSIS', 'AB_LOW_ERROR_PHASE',
+    'AB_LOW_ERROR_CLASS', 'AB_LOW_HTTP_STATUS',
     'TRACE_ERROR_PHASE', 'TRACE_ERROR_CLASS', 'TRACE_HTTP_STATUS',
     'TRACE_POLICY_STATUS'
 }
@@ -474,6 +610,7 @@ def self_test():
     assert "'--audit'" in CONTAINER_PROGRAM
     assert "'--measure'" in CONTAINER_PROGRAM
     assert "'--trace-stream'" in CONTAINER_PROGRAM
+    assert "'--compare-low'" in CONTAINER_PROGRAM
     import io
     import contextlib
     from types import SimpleNamespace
@@ -524,7 +661,7 @@ def self_test():
     async def fake_tts(cfg):
         return True
     env['tts_probe_capture'] = fake_tts
-    env['trace_official_raw_stream'] = lambda cfg: ({
+    env['trace_official_raw_stream'] = lambda cfg, opts=None: ({
         'first_event': 1.0, 'first_reasoning': 2.0,
         'first_content': 12.0, 'first_plain': 12.0,
         'first_clause': 12.0, 'events': 3,
@@ -536,6 +673,19 @@ def self_test():
     assert env1['classify_stream_exception'](AttributeError('private')) == 'LOCAL_COMPAT_ERROR'
     assert env1['classify_stream_exception'](MockSourceError('private')) == 'UNCLASSIFIED'
     assert env1['classify_stream_exception'](TimeoutError('private')) == 'SDK_TIMEOUT'
+    # Official support is model-specific: never guess on proxy aliases.
+    select = env1['choose_official_low_policy']
+    for model, expected in (
+        ('gpt-6.2-astra', 'OPENAI_LOW'),
+        ('gpt-6.2-sol', 'OPENAI_LOW'),
+        ('qwen3.6-flash', 'QWEN_NO_THINK'),
+        ('deepseek-flash', 'DEEPSEEK_NO_THINK'),
+    ):
+        plan = select({'model_name':model, 'base_url':'https://relay.example/v1'})
+        assert plan['label'] == expected and plan['transport'] == 'RELAY_UNVERIFIED'
+    for model in ('custom-reasoner-proxy', 'qwen3.6-27b', 'gpt-6.7-astra', ''):
+        assert select({'model_name': model, 'base_url':'https://relay.example/v1'}) is None
+    assert select({'model_name':'qwen3.6-flash', 'base_url':'https://dashscope.aliyuncs.com/compatible-mode/v1'})['already'] is True
     # Exercise the actual low-level SDK adapter through a fake legacy image,
     # not just a mocked trace return. The legacy provider has NO policy method.
     import types
@@ -575,8 +725,50 @@ def self_test():
             del sys.modules[upstream_name]
         else:
             sys.modules[upstream_name] = orig_module
+    # Exercise control/LOW sequence with mock benchmark only; no API calls.
+    mock_times = iter([20.5, 2.5])
+    env['config'] = lambda: {
+        'selected_module': {'LLM':'GenericGPTLLM','TTS':'EdgeTTS','Intent':'nointent'},
+        'LLM': {'GenericGPTLLM': {
+            'type':'openai', 'model_name':'gpt-6.2-sol',
+            'base_url':'https://private-relay.example/v1',
+            'max_tokens':256}},
+        'TTS': {'EdgeTTS': {'voice':'CI_ONLY_FAKE_VOICE'}}
+    }
+    def mock_compare(cfg, overrides=None):
+        t = next(mock_times)
+        return ({
+            'first_event': min(t, 1.0), 'first_plain': t,
+            'first_clause': t, 'verdict':'EARLY_EVENT_LATE_TEXT',
+        }, 'PRESENT')
     argv = sys.argv
     try:
+        sys.argv = ['ci', '--compare-low']
+        env['trace_official_raw_stream'] = mock_compare
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            env['main']()
+        result = buf.getvalue()
+        assert 'VOICE_PROFILE_AB_POLICY=OPENAI_LOW' in result
+        assert 'VOICE_PROFILE_AB_TRANSPORT=RELAY_UNVERIFIED' in result
+        assert 'VOICE_PROFILE_AB_BASELINE_FIRST_PLAIN_S=20.500' in result
+        assert 'VOICE_PROFILE_AB_LOW_FIRST_PLAIN_S=2.500' in result
+        assert 'VOICE_PROFILE_AB_DECISION=PRELIMINARY_FASTER' in result
+        assert 'VOICE_PROFILE_AB_API_REQUEST_LIMIT=2' in result
+        assert 'VOICE_PROFILE_AB_STATUS=PASS' in result
+        # Restore existing deterministic one-shot fake after A/B branch.
+        env['config'] = lambda: {
+            'selected_module': {'LLM':'GenericGPTLLM','TTS':'EdgeTTS','Intent':'nointent'},
+            'LLM': {'GenericGPTLLM':{'type':'openai','max_tokens':256}},
+            'TTS': {'EdgeTTS':{'voice':'CI_ONLY_FAKE_VOICE'}}
+        }
+        env['trace_official_raw_stream'] = lambda cfg, opts=None: ({
+            'first_event': 1.0, 'first_reasoning': 2.0,
+            'first_content': 12.0, 'first_plain': 12.0,
+            'first_clause': 12.0, 'events': 3,
+            'reasoning_events': 2, 'text_events': 1,
+            'think_seen': False, 'verdict': 'EARLY_REASONING_LATE_TEXT'
+        }, 'ABSENT')
         for mode in ('--audit', '--measure', '--trace-stream'):
             sys.argv = ['ci', mode]
             buf = io.StringIO()
@@ -608,6 +800,8 @@ def main():
     x = p.add_mutually_exclusive_group(required=True)
     x.add_argument('--audit', action='store_true', help='Read-only config inventory, no provider calls')
     x.add_argument('--measure', action='store_true', help='One short LLM API request (may charge) + one EdgeTTS request')
+    x.add_argument('--compare-low', action='store_true',
+                   help='Two short chargeable control/low-reasoning calls; strict official model-ID allowlist')
     x.add_argument('--trace-stream', action='store_true',
                    help='One short chargeable model request; inspect raw SSE metadata timing only')
     x.add_argument('--self-test', action='store_true')
@@ -615,7 +809,8 @@ def main():
     if args.self_test:
         self_test()
     else:
-        raise SystemExit(run('--trace-stream' if args.trace_stream else
+        raise SystemExit(run('--compare-low' if args.compare_low else
+                             '--trace-stream' if args.trace_stream else
                              '--measure' if args.measure else '--audit'))
 
 if __name__ == '__main__':
