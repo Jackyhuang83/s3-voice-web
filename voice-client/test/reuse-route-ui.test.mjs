@@ -70,7 +70,7 @@ test('original owner cookie session, invalid password, login and logout gate',as
   await elements.loginForm.handlers.submit({preventDefault(){}});
   assert.equal(elements.chatView.hidden,true);
   assert.equal(elements.ownerPassword.value,'');
-  assert.ok(elements.loginError.textContent.includes('登录失败'));
+  assert.match(elements.loginError.textContent,/HTTP 403/);
   elements.ownerPassword.value='CI_ONLY_TEST_OWNER';
   await elements.loginForm.handlers.submit({preventDefault(){}});
   assert.equal(authenticated(),true);
