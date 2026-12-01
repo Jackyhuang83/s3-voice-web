@@ -139,3 +139,21 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 本项目仍按 P0 15%、P1 35%、P2 30%、P3 20% 合计 100%，总完成 50%。P2 源码和 CI 通过不等于生产通过。保护旧三个网页文件备份，严禁改生产 webui_auth.py、webui_text.py、audio-ui.mjs、audio-opus.mjs、audio-worklet.js、Caddy、Tunnel、4B、xiaozhi-server、官方 Open WebUI 根路径。
 
 本节取代第 6 节的暂停决定与第 7 节的新增 CF 路由方向；历史 /voice/ Sidecar 候选不作为本次发布手段。
+
+
+## 9. 2026-12-01 音频队列修复与首帧延迟专项（不改变 8 PR／阶段权重）
+
+**用户实际验收证据**：iPhone Chrome 新版 `/webui/` 登录成功；XiaoZhi 连续语音成功；此前的 `音频队列过长，已停止` 在经严格 SHA 校验、单文件备份、原子发布的 FIFO 修复后不再阻止本次实测连续聊天。当前首帧等待仍高：浏览器上一轮 `TTS 首帧 20.9s`，VPS 既有日志中模型请求至第一段语音准备 `n=3, 13.0s/12.2s/20.7s`（中位数 13.0s）。**这不是逐轮时钟同步，也不是证明 EdgeTTS 单独用了 20s**。
+
+**成熟方案复用核查**：官方 XiaoZhi `v0.9.8` 的 `core/providers/llm/openai/openai.py` 已使用 Chat Completions `stream=True`；`core/connection.py::chat` 将响应块送给 TTS；官方 `core/providers/tts/edge.py` 的 `text_to_speak(..., None)` 会完成首句音频收集后返回。官方同版含有 `performance_tester/performance_tester_llm.py` 和 `performance_tester_tts.py`，但默认会并发测试多个提示和供应商，不适合直接在既有生产服务器原样运行。**使用官方 LLMProvider、Edge TTSProvider 的最薄测量适配，不实现另一套 LLM/TTS/ASR、协议或播放队列。**
+
+**新增 PR #24 内专项检查，保持现有依赖、数量和权重不变**：
+
+1. `read-only-first-audio-latency.py`：既有 Docker 日志只读聚合，已获 VPS 实测。输出无语音内容、Key、设备标识。
+2. `measure-official-llm-edge-first-voice.py --audit`：仅打开容器内 YAML，确认选用组件、流式代码路径、首句 TTS 实现，不进行网络请求或容器重启。
+3. `--measure`：**用户明确运行此模式才允许**使用同一运行中容器的官方 Provider 做一次极短模型请求（可能产生费用）与一次 Edge TTS 短句生成，输出模型首段文字/首句标点时间以及 TTS 整句完成时间，不打印内容、供应商模型名或密钥；严格仅供定位，**不能把短句测试当作长对话生产性能**。
+4. 根据实际测量选择一个成熟组件选项并做隔离基准、回退与生产验收：模型首有效内容慢优先核查真实流式/思考设置；TTS 短句慢优先调研官方兼容的成熟流式 TTS，而不是盲目更改 `tts_audio_send_delay` 或浏览器缓冲。
+
+**验收门槛**：安全/源码验证 → CI 假 Provider 与原有真实 Chrome 回归 → 真实受控样本 → 可逆单项变更 → iPhone 连续聊天实际首帧性能对比；首帧目标 <5 秒仅作为优化目标，未经采样达标不宣布通过。不改现有 Open WebUI 正式服务、4B 固件、Cloudflare、Caddy、原有登录和已稳定的 FIFO；没有实时 VPS 接入时不能宣称服务已优化。
+
+**阶段进度**：P0 = 15/15（100%）、P1 = 35/35（100%）、P2 = 0/30（0%，既定安全验收口径未更改）、P3 = 0/20（0%，10 分钟和低延迟完整验收未达），总体 50/100（50%）。本次音频功能真实通过与首帧性能尚未达标分别记录，PR #24 保留 Draft。
