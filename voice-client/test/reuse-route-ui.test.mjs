@@ -23,9 +23,10 @@ function fakeRuntime({ sessionStatus=200, delayedSession=false, loginStatus=200 
     calls.push({uri,opts});
     assert.ok(/^\/webui\/api\/(session|login|logout)$/.test(uri));
     assert.equal(opts.credentials,'same-origin');
-    assert.equal(opts.mode,'same-origin');
-    assert.equal(opts.redirect,'error');
     assert.equal(opts.cache,'no-store');
+    assert.equal('mode' in opts,false);
+    assert.equal('redirect' in opts,false);
+    assert.equal('Accept' in (opts.headers || {}),false);
     const reply=(status,body)=>({status,json:async()=>body});
     if(uri==='/webui/api/session') {
       if(sessionWait) await sessionWait;
@@ -58,6 +59,11 @@ test('new UI preserves the exact old static/voice allowed routes and DOM',()=>{
   assert.ok(!html.includes('/voice/'));
   assert.ok(!html.includes('unsafe-inline'));
   assert.ok(!js.includes('new WebSocket('));
+  // Browser request shape must stay byte-equivalent to the old UI: no
+  // additional request mode, redirect policy or Accept negotiation.
+  assert.ok(!js.includes('redirect: "error"'));
+  assert.ok(!js.includes('mode: "same-origin"'));
+  assert.ok(!js.includes('Accept: "application/json"'));
 });
 
 test('original owner cookie session, invalid password, login and logout gate',async()=>{
