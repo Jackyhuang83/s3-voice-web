@@ -241,6 +241,20 @@ jobs:
           PY
           node --test voice-client/test/reuse-route-ui.test.mjs
           node --test voice-client/test/reuse-route-audio-queue.test.mjs
+          python3 -B voice-client/security/read-only-first-audio-latency.py --self-test
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src = Path("voice-client/security/read-only-first-audio-latency.py").read_text()
+          compile(src, "read-only-xiaozhi-latency", "exec")
+          assert 'SERVER = "s3-voice-ai-server"' in src
+          assert '"docker", "logs"' in src
+          assert '"--since", "90m"' in src
+          assert "VOICE_LOG_CONTENT_OR_IDS_EXPOSED=NO" in src
+          for forbidden in ('docker restart', 'docker exec', 'docker cp',
+                            'docker stop', 'docker compose', 'cloudflared'):
+              assert forbidden not in src
+          print('VOICE_LOG_READ_ONLY_NO_CONFIG_OR_SERVICE_MUTATION_PASS')
+          PY
           python3 -B voice-client/security/publish-audio-queue-fix.py --validate-local
           python3 -B - <<'PY'
           from pathlib import Path
