@@ -28,10 +28,10 @@ import time
 from urllib.request import Request, urlopen
 
 REPO = "Jackyhuang83/s3-voice-web"
-COMMIT = "66e6db3449ed2d8d5ed56c9315f5e3b86825eff6"
+COMMIT = "85f1164da5f3cb820b32c49ab9bcd1a4ef4cba90"
 BLOBS = {
     "index.html": "63e66162621bfa51110dc3d3870d8743792b80f6",
-    "app.js": "594c80cb5948ef8792d8f9c2231df180c9863119",
+    "app.js": "e8b25982da3e58f043f0c6bf7b016127c6f09b25",
     "app.css": "7adccdb929c74215fb96cf85fda03767beb82312",
 }
 BASE = Path("/opt/s3-voice-webui")
