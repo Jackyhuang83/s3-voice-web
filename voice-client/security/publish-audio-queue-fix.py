@@ -17,9 +17,9 @@ import tempfile
 from urllib.request import Request, urlopen
 
 REPO = "Jackyhuang83/s3-voice-web"
-COMMIT = "2e6c5ce579c19e89c5b115ef928a74e71ac259dc"
+COMMIT = "e7564f4baaceada75b36bf82c8734c3b5a399a00"
 OLD_BLOB = "65d2dfc95000f84c67d6b121955cf9801dc1400a"
-NEW_BLOB = "fd59fa9770451a6e0cf5658ead6fd67513978954"
+NEW_BLOB = "37d9224cfd2ceded738cbbef70885d4be9afc23a"
 BASE = Path("/opt/s3-voice-webui")
 SOURCE = BASE / "src"
 WEBUI = SOURCE / "webui"
