@@ -29,7 +29,11 @@ def show(key, value):
                "MANAGER_CONFIG", "LOCAL_CONFIG", "NO_CONTENT", "ERROR",
                "TIMEOUT", "UNKNOWN", "ON", "OFF", "SLOW_LLM", "SLOW_TTS",
                "BOTH_SLOW", "MIXED_OR_OTHER", "PROVIDER_READY",
-               "SYNTHETIC_SINGLE_PROMPT_NOT_SAME_AS_REAL_SESSION"}
+               "SYNTHETIC_SINGLE_PROMPT_NOT_SAME_AS_REAL_SESSION",
+               "NO_STREAM_EVENTS", "LATE_FIRST_SSE_EVENT",
+               "EARLY_REASONING_LATE_TEXT", "NO_VISIBLE_TEXT",
+               "EARLY_EVENT_LATE_TEXT", "FIRST_TEXT_UNDER_8S",
+               "ONE_SYNTHETIC_SHORT_REQUEST"}
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = f"{value:.3f}" if isinstance(value, float) else str(value)
     if value not in allowed and not value.replace('.', '', 1).isdigit():
@@ -113,6 +117,125 @@ def llm_probe_capture(lcfg):
         out.close()
     return ('PASS' if first is not None else 'NO_CONTENT', first, first_clause)
 
+def examine_raw_chunks(stream, started, clock=time.monotonic):
+    """Observe only response timing and presence of fields, never their values."""
+    first_event = first_reasoning = first_content = first_plain = first_clause = None
+    events = reasoning_events = text_events = 0
+    think_seen = False
+    in_think = False
+    for chunk in stream:
+        elapsed = max(0.0, clock() - started)
+        events += 1
+        if first_event is None:
+            first_event = elapsed
+        choices = getattr(chunk, 'choices', None)
+        delta = getattr(choices[0], 'delta', None) if choices else None
+        if delta is None:
+            if events >= 256:
+                break
+            continue
+        extras = getattr(delta, 'model_extra', None)
+        if not isinstance(extras, dict):
+            extras = {}
+        reasoning = any(
+            getattr(delta, field, None) or extras.get(field)
+            for field in ('reasoning_content', 'reasoning', 'thinking')
+        )
+        if reasoning:
+            reasoning_events += 1
+            if first_reasoning is None:
+                first_reasoning = elapsed
+        content = getattr(delta, 'content', None)
+        if isinstance(content, str) and content:
+            text_events += 1
+            if first_content is None:
+                first_content = elapsed
+            # Detect common <think> markup without retaining the text.
+            # A split XML tag or provider-private reasoning field might remain
+            # invisible, so absence of marker is NOT proof of no reasoning.
+            low = content.lower()
+            if '<think>' in low:
+                in_think = True
+                think_seen = True
+            if '</think>' in low:
+                in_think = False
+                think_seen = True
+                low = low.split('</think>', 1)[1]
+            if not in_think and low.strip():
+                if first_plain is None:
+                    first_plain = elapsed
+                if any(c in low for c in '，。？！,.!?；;') and first_clause is None:
+                    first_clause = elapsed
+        if first_plain is not None and first_clause is not None:
+            break
+        if events >= 256:
+            break
+    if first_event is None:
+        verdict = 'NO_STREAM_EVENTS'
+    elif first_event >= 8:
+        # Can mean model prefill/reasoning BEFORE emitting any SSE chunk,
+        # or an upstream buffering proxy; cannot distinguish these here.
+        verdict = 'LATE_FIRST_SSE_EVENT'
+    elif first_reasoning is not None and (first_plain is None or first_plain >= 8):
+        verdict = 'EARLY_REASONING_LATE_TEXT'
+    elif first_plain is None:
+        verdict = 'NO_VISIBLE_TEXT'
+    elif first_plain >= 8:
+        verdict = 'EARLY_EVENT_LATE_TEXT'
+    else:
+        verdict = 'FIRST_TEXT_UNDER_8S'
+    return {
+        'first_event': first_event,
+        'first_reasoning': first_reasoning,
+        'first_content': first_content,
+        'first_plain': first_plain,
+        'first_clause': first_clause,
+        'events': events,
+        'reasoning_events': reasoning_events,
+        'text_events': text_events,
+        'think_seen': think_seen,
+        'verdict': verdict,
+    }
+
+def trace_official_raw_stream(lcfg):
+    # Reuse official SDK client + official model config and host-specific
+    # thinking policy. Do NOT invent provider-unsupported extra_body options.
+    from core.providers.llm.openai.openai import LLMProvider
+    provider = LLMProvider({**lcfg, 'max_tokens': 96, 'timeout': 26})
+    client = provider.client.with_options(max_retries=0)
+    params = {
+        'model': provider.model_name,
+        'messages': [
+            {'role':'system', 'content':'请用简短的中文回答，不要使用工具。'},
+            {'role':'user', 'content':'用一句简短中文说声你好。'},
+        ],
+        'stream': True,
+        'max_tokens': 96,
+    }
+    provider._apply_thinking_disabled(params)
+    started = time.monotonic()
+    stream = client.chat.completions.create(**params)
+    try:
+        return examine_raw_chunks(stream, started)
+    finally:
+        stream.close()
+
+def emit_trace(metrics):
+    for key, value in (
+        ('RAW_FIRST_EVENT_S', metrics['first_event']),
+        ('RAW_FIRST_REASONING_S', metrics['first_reasoning']),
+        ('RAW_FIRST_CONTENT_S', metrics['first_content']),
+        ('RAW_FIRST_PLAIN_TEXT_S', metrics['first_plain']),
+        ('RAW_FIRST_PUNCTUATION_S', metrics['first_clause']),
+        ('RAW_EVENT_COUNT', metrics['events']),
+        ('RAW_REASONING_EVENT_COUNT', metrics['reasoning_events']),
+        ('RAW_TEXT_EVENT_COUNT', metrics['text_events']),
+    ):
+        if value is not None:
+            show(key, round(value, 3) if isinstance(value, float) else value)
+    show('RAW_THINK_TAG_SEEN', 'YES' if metrics['think_seen'] else 'NO')
+    show('RAW_DIAGNOSIS', metrics['verdict'])
+
 async def tts_probe_capture(tcfg):
     # Exact official Edge TTS adapter: full segment bytes before conversion.
     from core.providers.tts.edge import TTSProvider
@@ -130,6 +253,27 @@ def main():
     llm_ok, tts_ok, lcfg, tcfg = audit(c)
     if mode == '--audit':
         show('API_REQUESTS', 0)
+        return
+    if mode == '--trace-stream':
+        if not llm_ok:
+            show('TRACE_STATUS', 'UNSUPPORTED')
+            return
+        show('TRACE_STATUS', 'PROVIDER_READY')
+        show('TRACE_API_REQUEST_LIMIT', 1)
+        bounded_alarm()
+        try:
+            # Exceptions and original SDK logging never leave this process.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                stats = trace_official_raw_stream(lcfg)
+            emit_trace(stats)
+            show('TRACE_STATUS', 'PASS')
+        except TimeoutError:
+            show('TRACE_STATUS', 'TIMEOUT')
+        except Exception:
+            show('TRACE_STATUS', 'ERROR')
+        finally:
+            signal.alarm(0)
+        show('TRACE_SCOPE', 'ONE_SYNTHETIC_SHORT_REQUEST')
         return
     if mode != '--measure':
         return
@@ -193,7 +337,13 @@ REPORT_KEYS = {
     'EDGE_SYNTHESIS_WHOLE_SENTENCE', 'CONFIG_AUDIT', 'API_REQUESTS',
     'PROFILE_SCOPE', 'MEASURE_STATUS', 'LLM_FIRST_CONTENT_S',
     'LLM_FIRST_CLAUSE_S', 'LLM_PROBE_STATUS', 'TTS_FULL_SEGMENT_S',
-    'TTS_PROBE_STATUS', 'CANDIDATE', 'SCOPE', 'FINISHED', 'DIAG_STATUS'
+    'TTS_PROBE_STATUS', 'CANDIDATE', 'SCOPE', 'FINISHED', 'DIAG_STATUS',
+    'TRACE_STATUS', 'TRACE_API_REQUEST_LIMIT', 'TRACE_SCOPE',
+    'RAW_FIRST_EVENT_S', 'RAW_FIRST_REASONING_S',
+    'RAW_FIRST_CONTENT_S', 'RAW_FIRST_PLAIN_TEXT_S',
+    'RAW_FIRST_PUNCTUATION_S', 'RAW_EVENT_COUNT',
+    'RAW_REASONING_EVENT_COUNT', 'RAW_TEXT_EVENT_COUNT',
+    'RAW_THINK_TAG_SEEN', 'RAW_DIAGNOSIS'
 }
 
 def docker(args, **opts):
@@ -242,6 +392,44 @@ def self_test():
     assert 'max_retries=0' in CONTAINER_PROGRAM
     assert "'--audit'" in CONTAINER_PROGRAM
     assert "'--measure'" in CONTAINER_PROGRAM
+    assert "'--trace-stream'" in CONTAINER_PROGRAM
+    from types import SimpleNamespace
+    def fake_stream(events):
+        for event in events:
+            yield SimpleNamespace(choices=[
+                SimpleNamespace(delta=SimpleNamespace(**event))])
+    timeline = iter([1.0, 2.0, 12.0])
+    metrics = env['examine_raw_chunks'] if False else None
+    # Audit pure timing classification with no vendor API access.
+    env1 = {'__name__': 'unit-test'}
+    exec(CONTAINER_PROGRAM, env1)
+    scored = env1['examine_raw_chunks'](
+        fake_stream([
+            {'reasoning_content':'(never printed)', 'content':None},
+            {'reasoning_content':'(never printed)', 'content':None},
+            {'content':'你好。'}
+        ]), 0.0, clock=lambda: next(timeline))
+    assert scored['verdict'] == 'EARLY_REASONING_LATE_TEXT', scored
+    assert scored['first_reasoning'] == 1.0
+    assert scored['first_plain'] == 12.0
+    assert scored['events'] == 3
+    t2 = iter([19.428])
+    delayed = env1['examine_raw_chunks'](
+        fake_stream([{'content':'你好。'}]), 0.0, clock=lambda: next(t2))
+    assert delayed['verdict'] == 'LATE_FIRST_SSE_EVENT', delayed
+    t3 = iter([0.15, 0.40])
+    fast = env1['examine_raw_chunks'](
+        fake_stream([{'content':'<think>abc'}, {'content':'</think>你好。'}]),
+        0.0, clock=lambda: next(t3))
+    assert fast['think_seen'] is True
+    assert fast['first_plain'] == 0.40
+    outbuf = io.StringIO()
+    with contextlib.redirect_stdout(outbuf):
+        env1['emit_trace'](scored)
+    assert 'never printed' not in outbuf.getvalue()
+    assert 'VOICE_PROFILE_RAW_DIAGNOSIS=EARLY_REASONING_LATE_TEXT' in outbuf.getvalue()
+    assert not REPORT_RE.fullmatch('VOICE_PROFILE_RAW_CONTENT=secret')
+    assert REPORT_RE.fullmatch('VOICE_PROFILE_RAW_FIRST_EVENT_S=0.318')
     compile(CONTAINER_PROGRAM, 'isolated-in-container-profile', 'exec')
     # Test real execution protocol with mock providers: no network, keys or files.
     import io
@@ -282,12 +470,15 @@ def main():
     x = p.add_mutually_exclusive_group(required=True)
     x.add_argument('--audit', action='store_true', help='Read-only config inventory, no provider calls')
     x.add_argument('--measure', action='store_true', help='One short LLM API request (may charge) + one EdgeTTS request')
+    x.add_argument('--trace-stream', action='store_true',
+                   help='One short chargeable model request; inspect raw SSE metadata timing only')
     x.add_argument('--self-test', action='store_true')
     args = p.parse_args()
     if args.self_test:
         self_test()
     else:
-        raise SystemExit(run('--measure' if args.measure else '--audit'))
+        raise SystemExit(run('--trace-stream' if args.trace_stream else
+                             '--measure' if args.measure else '--audit'))
 
 if __name__ == '__main__':
     main()
