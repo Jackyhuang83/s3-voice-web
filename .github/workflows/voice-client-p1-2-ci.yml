@@ -240,6 +240,24 @@ jobs:
           print('NEW_VOICE_EXISTING_CF_TUNNEL_AND_ORIGINAL_WS_REUSE_PASS')
           PY
           node --test voice-client/test/reuse-route-ui.test.mjs
+          node --test voice-client/test/reuse-route-audio-queue.test.mjs
+          python3 -B voice-client/security/publish-audio-queue-fix.py --validate-local
+          python3 -B - <<'PY'
+          from pathlib import Path
+          source = Path("voice-client/security/publish-audio-queue-fix.py").read_text()
+          compile(source, "audio-fifo-publisher", "exec")
+          assert 'OLD_BLOB = "65d2dfc95000f84c67d6b121955cf9801dc1400a"' in source
+          assert 'NEW_BLOB = "fd59fa9770451a6e0cf5658ead6fd67513978954"' in source
+          for term in ("AUDIO_FIFO_ORIGINAL_BACKUP_PASS",
+                       "AUDIO_FIFO_AUTOMATIC_RESTORE_PASS",
+                       "AUDIO_FIFO_CF_CADDY_AUTH_OPUS_UI_DOCKER_UNCHANGED_PASS",
+                       "ORIGINAL_AUDIO_CHANGED_ABORT_WITHOUT_WRITE"):
+              assert term in source, term
+          for banned in ("docker restart", "docker compose down",
+                         "cloudflared tunnel", "caddy reload"):
+              assert banned not in source, banned
+          print("AUDIO_FIFO_GUARDED_ONE_FILE_RELEASE_SOURCE_PASS")
+          PY
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
