@@ -268,9 +268,16 @@ def trace_official_raw_stream(lcfg):
         phase = 'STREAM_READ'
         try:
             metrics = examine_raw_chunks(stream, started)
-        finally:
-            phase = 'STREAM_CLOSE'
-            stream.close()
+        except Exception:
+            # Preserve STREAM_READ as the failing stage rather than
+            # accidentally attributing it to close() in finally.
+            try:
+                stream.close()
+            except Exception:
+                pass
+            raise
+        phase = 'STREAM_CLOSE'
+        stream.close()
         return metrics, policy_status
     except Exception as exc:
         http_status = getattr(exc, 'status_code', None)
