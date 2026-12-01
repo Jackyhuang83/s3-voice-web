@@ -26,7 +26,7 @@ jobs:
           # authentication backend is allowed. CI verifies legacy source SHA.
           # Keep the legacy homemade WebUI/server paths and all secrets forbidden.
           # Two exact diagnostic-only Python files are allowed; production backend code remains forbidden.
-          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)$' | grep -Ev '^(voice-client/(src|test|vendor)/[^/]+\.(js|mjs)|voice-client/security/(test-isolated-voice-ws-gate|compare-live-auth-ast)\.py|voice-client/legacy/(audio-ui\.mjs|audio-opus\.mjs|audio-worklet\.js|bootstrap\.mjs|browser-legacy-smoke\.mjs|verify-upstream-copy\.py)|voice-client/security/publish-existing-webui\.py|voice-client/security/publish-audio-queue-fix\.py|voice-client/reuse-route/app\.js|voice-client/reuse-route/audio-ui\.mjs)$' || true)"
+          forbidden_code="$(git ls-files | grep -E '\.(py|js|mjs|ts|tsx|vue|svelte)$' | grep -Ev '^(voice-client/(src|test|vendor)/[^/]+\.(js|mjs)|voice-client/security/(test-isolated-voice-ws-gate|compare-live-auth-ast)\.py|voice-client/legacy/(audio-ui\.mjs|audio-opus\.mjs|audio-worklet\.js|bootstrap\.mjs|browser-legacy-smoke\.mjs|verify-upstream-copy\.py)|voice-client/security/publish-existing-webui\.py|voice-client/security/publish-audio-queue-fix\.py|voice-client/security/read-only-first-audio-latency\.py|voice-client/reuse-route/app\.js|voice-client/reuse-route/audio-ui\.mjs)$' || true)"
           if [[ -n "$forbidden_code" ]]; then
             echo 'ERROR: unapproved code outside isolated voice-client or custom backend remains forbidden'
             exit 1
