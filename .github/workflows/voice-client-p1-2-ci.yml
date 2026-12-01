@@ -242,6 +242,22 @@ jobs:
           node --test voice-client/test/reuse-route-ui.test.mjs
           node --test voice-client/test/reuse-route-audio-queue.test.mjs
           python3 -B voice-client/security/read-only-first-audio-latency.py --self-test
+          python3 -B voice-client/security/measure-official-llm-edge-first-voice.py --self-test
+          python3 -B - <<'PY'
+          from pathlib import Path
+          s = Path("voice-client/security/measure-official-llm-edge-first-voice.py").read_text()
+          compile(s, "isolated-official-provider-latency", "exec")
+          for required in ('max_retries=0', 'MAX', 'LLM_FIRST_CONTENT_S',
+                           'LLM_FIRST_CLAUSE_S', 'TTS_FULL_SEGMENT_S',
+                           "from core.providers.llm.openai.openai import LLMProvider",
+                           "from core.providers.tts.edge import TTSProvider",
+                           'VOICE_PROFILE_SYNTHETIC_SECURITY_AND_SYNTAX_PASS'):
+              assert required in s, required
+          for prohibited in ('docker restart', 'docker compose', 'docker stop',
+                             'cloudflared tunnel route', 'open("data/.config.yaml","w")'):
+              assert prohibited not in s, prohibited
+          print('VOICE_OFFICIAL_PROVIDER_BENCH_NO_PRODUCTION_MUTATION_PASS')
+          PY
           python3 -B - <<'PY'
           from pathlib import Path
           src = Path("voice-client/security/read-only-first-audio-latency.py").read_text()
