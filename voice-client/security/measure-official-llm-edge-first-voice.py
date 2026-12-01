@@ -536,6 +536,45 @@ def self_test():
     assert env1['classify_stream_exception'](AttributeError('private')) == 'LOCAL_COMPAT_ERROR'
     assert env1['classify_stream_exception'](MockSourceError('private')) == 'UNCLASSIFIED'
     assert env1['classify_stream_exception'](TimeoutError('private')) == 'SDK_TIMEOUT'
+    # Exercise the actual low-level SDK adapter through a fake legacy image,
+    # not just a mocked trace return. The legacy provider has NO policy method.
+    import types
+    upstream_name = 'core.providers.llm.openai.openai'
+    orig_module = sys.modules.get(upstream_name)
+    created = []
+    class FakeClient:
+        def with_options(self, *, max_retries):
+            assert max_retries == 0
+            return self
+        @property
+        def chat(self):
+            return self
+        @property
+        def completions(self):
+            return self
+        def create(self, **params):
+            assert params['stream'] is True
+            assert params['max_tokens'] == 64
+            assert 'extra_body' not in params
+            created.append(1)
+            return fake_stream([{'content':'你好。'}])
+    class LegacyProvider:
+        def __init__(self, cfg):
+            self.model_name = 'ci-only-not-real'
+            self.client = FakeClient()
+    fake_upstream = types.ModuleType(upstream_name)
+    fake_upstream.LLMProvider = LegacyProvider
+    try:
+        sys.modules[upstream_name] = fake_upstream
+        stats, old_policy = env1['trace_official_raw_stream']({'type':'openai'})
+        assert old_policy == 'ABSENT'
+        assert stats['first_plain'] is not None
+        assert len(created) == 1, 'one fake SDK stream, no retries'
+    finally:
+        if orig_module is None:
+            del sys.modules[upstream_name]
+        else:
+            sys.modules[upstream_name] = orig_module
     argv = sys.argv
     try:
         for mode in ('--audit', '--measure', '--trace-stream'):
