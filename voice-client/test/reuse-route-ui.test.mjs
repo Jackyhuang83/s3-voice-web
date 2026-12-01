@@ -27,7 +27,7 @@ function fakeRuntime({ sessionStatus=200, delayedSession=false, loginStatus=200 
     assert.equal('mode' in opts,false);
     assert.equal('redirect' in opts,false);
     assert.equal('Accept' in (opts.headers || {}),false);
-    const reply=(status,body)=>({status,json:async()=>body});
+    const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>body});
     if(uri==='/webui/api/session') {
       if(sessionWait) await sessionWait;
       return sessionStatus === 200
