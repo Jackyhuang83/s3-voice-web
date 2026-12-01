@@ -14,11 +14,11 @@ import subprocess
 
 SERVER = "s3-voice-ai-server"
 APP_RE = re.compile(
-    r"(?P<time>\\d{6} \\d{2}:\\d{2}:\\d{2})"
-    r"\\[(?P<conn>[^]\\r\\n]{1,110})\\]"
-    r"\\[(?P<tag>[^]\\r\\n]{1,110})\\]-"
+    r"(?P<time>\d{6} \d{2}:\d{2}:\d{2})"
+    r"\[(?P<conn>[^\r\n\]]{1,110})\]"
+    r"\[(?P<tag>[^\r\n\]]{1,110})\]-"
 )
-DOCKER_TIME_RE = re.compile(r"^(\\d{4}-\\d\\d-\\d\\dT\\S+)\\s+")
+DOCKER_TIME_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\S+)\s+")
 LOG_LIMIT = 12000
 MAX_SECONDS = 300
 
