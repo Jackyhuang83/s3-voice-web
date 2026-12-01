@@ -7,7 +7,7 @@ import path from 'node:path';
 const js = fs.readFileSync(new URL('../reuse-route/app.js',import.meta.url),'utf8');
 const html = fs.readFileSync(new URL('../reuse-route/index.html',import.meta.url),'utf8');
 
-function fakeRuntime() {
+function fakeRuntime({ sessionStatus=200, delayedSession=false, loginStatus=200 } = {}) {
   const ids=['loginView','loginForm','loginBtn','ownerPassword','loginError',
     'chatView','voiceButton','logoutBtn','ownerSessionBar'];
   const elements=Object.fromEntries(ids.map(id=>[id,{
@@ -17,6 +17,8 @@ function fakeRuntime() {
   }]));
   let authenticated=false;
   const calls=[];
+  let unblockSession;
+  const sessionWait = delayedSession ? new Promise(resolve=>{unblockSession=resolve;}) : null;
   const fetch=async(uri,opts)=>{
     calls.push({uri,opts});
     assert.ok(/^\/webui\/api\/(session|login|logout)$/.test(uri));
@@ -25,10 +27,15 @@ function fakeRuntime() {
     assert.equal(opts.redirect,'error');
     assert.equal(opts.cache,'no-store');
     const reply=(status,body)=>({status,json:async()=>body});
-    if(uri==='/webui/api/session') return reply(200,{authenticated});
+    if(uri==='/webui/api/session') {
+      if(sessionWait) await sessionWait;
+      return sessionStatus === 200
+        ? reply(200,{authenticated}) : reply(sessionStatus,{error:'access denied'});
+    }
     if(uri==='/webui/api/login') {
       if(opts.method!=='POST'||JSON.parse(opts.body).secret!=='CI_ONLY_TEST_OWNER')
         return reply(403,{authenticated:false});
+      if(loginStatus !== 200) return reply(loginStatus,{error:'access denied'});
       authenticated=true;
       return reply(200,{authenticated:true});
     }
@@ -36,7 +43,8 @@ function fakeRuntime() {
     return reply(200,{authenticated:false});
   };
   vm.runInNewContext(js,{document:{getElementById:id=>elements[id]},fetch});
-  return {elements,calls,authenticated:()=>authenticated};
+  return {elements,calls,authenticated:()=>authenticated,
+    unblockSession:()=>unblockSession?.()};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -76,8 +84,43 @@ test('original owner cookie session, invalid password, login and logout gate',as
   assert.equal(elements.voiceButton.disabled,true);
   assert.deepEqual(calls.map(x=>x.uri),[
     '/webui/api/session','/webui/api/login','/webui/api/login',
-    '/webui/api/session','/webui/api/logout'
+    '/webui/api/logout'
   ]);
   assert.ok(calls.every(x=>!x.uri.includes('?')));
   assert.ok(calls.every(x=>!x.opts.headers.Authorization));
+});
+
+test('regression: public session GET denied does not negate a valid original owner POST',async()=>{
+  const {elements,calls}=fakeRuntime({sessionStatus:403});
+  await flush();
+  assert.equal(elements.loginView.hidden,false);
+  elements.ownerPassword.value='CI_ONLY_TEST_OWNER';
+  await elements.loginForm.handlers.submit({preventDefault(){}});
+  assert.equal(elements.loginError.textContent,'');
+  assert.equal(elements.chatView.hidden,false);
+  assert.equal(elements.voiceButton.disabled,false);
+  assert.deepEqual(calls.map(c=>c.uri),['/webui/api/session','/webui/api/login']);
+});
+
+test('regression: late rejected startup session cannot revert successful login',async()=>{
+  const {elements,unblockSession}=fakeRuntime({sessionStatus:403,delayedSession:true});
+  elements.ownerPassword.value='CI_ONLY_TEST_OWNER';
+  await elements.loginForm.handlers.submit({preventDefault(){}});
+  assert.equal(elements.chatView.hidden,false);
+  unblockSession();
+  await flush();
+  assert.equal(elements.chatView.hidden,false);
+  assert.equal(elements.voiceButton.disabled,false);
+});
+
+test('HTTP login rejection remains rejected and reports stage without revealing password',async()=>{
+  const {elements}=fakeRuntime({loginStatus:403});
+  await flush();
+  elements.ownerPassword.value='CI_ONLY_TEST_OWNER';
+  await elements.loginForm.handlers.submit({preventDefault(){}});
+  assert.equal(elements.chatView.hidden,true);
+  assert.equal(elements.voiceButton.disabled,true);
+  assert.match(elements.loginError.textContent,/HTTP 403/);
+  assert.equal(elements.ownerPassword.value,'');
+  assert.ok(!elements.loginError.textContent.includes('CI_ONLY_TEST_OWNER'));
 });
