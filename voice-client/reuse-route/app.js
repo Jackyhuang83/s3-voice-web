@@ -27,16 +27,16 @@
   }
 
   async function request(path, options = {}) {
+    // The original working /webui/app.js fetch contract: do not append
+    // Accept/mode/redirect overrides. Only DOM and status reporting differ.
     const response = await fetch(base + path, {
       credentials: "same-origin",
-      mode: "same-origin",
       cache: "no-store",
-      redirect: "error",
-      headers: { Accept: "application/json" },
       ...options
     });
-    if (response.status !== 200) throw new Error("AUTH_HTTP_" + response.status);
-    const data = await response.json();
+    let data;
+    try { data = await response.json(); } catch { data = {}; }
+    if (!response.ok) throw new Error("AUTH_HTTP_" + response.status);
     if (typeof data?.authenticated !== "boolean") throw new Error("认证响应异常");
     return data.authenticated;
   }
@@ -52,7 +52,7 @@
       if (typeof secret !== "string" || !secret || secret.length > 512) throw new Error("invalid credential");
       const ok = await request("login", {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ secret })
       });
       // Preserve the proven old UI contract: the original Auth POST/200
