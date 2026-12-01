@@ -93,7 +93,7 @@ test('original owner cookie session, invalid password, login and logout gate',as
     '/webui/api/logout'
   ]);
   assert.ok(calls.every(x=>!x.uri.includes('?')));
-  assert.ok(calls.every(x=>!x.opts.headers.Authorization));
+  assert.ok(calls.every(x=>!x.opts.headers?.Authorization));
 });
 
 test('regression: public session GET denied does not negate a valid original owner POST',async()=>{
