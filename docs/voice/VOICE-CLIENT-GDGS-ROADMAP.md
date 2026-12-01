@@ -157,3 +157,17 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 **验收门槛**：安全/源码验证 → CI 假 Provider 与原有真实 Chrome 回归 → 真实受控样本 → 可逆单项变更 → iPhone 连续聊天实际首帧性能对比；首帧目标 <5 秒仅作为优化目标，未经采样达标不宣布通过。不改现有 Open WebUI 正式服务、4B 固件、Cloudflare、Caddy、原有登录和已稳定的 FIFO；没有实时 VPS 接入时不能宣称服务已优化。
 
 **阶段进度**：P0 = 15/15（100%）、P1 = 35/35（100%）、P2 = 0/30（0%，既定安全验收口径未更改）、P3 = 0/20（0%，10 分钟和低延迟完整验收未达），总体 50/100（50%）。本次音频功能真实通过与首帧性能尚未达标分别记录，PR #24 保留 Draft。
+
+
+## 10. 2026-12-02 低推理模式官方复用与隔离 A/B 门禁
+
+**已有真实证据**：原始 SDK 事件在第 2.040s 到达，首个可播报文本直到第 21.252s（相差 19.212s），推理字段事件 0、`<think>` 标记 NO。不能据此断定没有隐式推理，也不能确认任何第三方代理已经尊重禁思考参数。LLM 第一可见文本 19.428s，EdgeTTS 整句短样本 2.305s；优先优化模型 TTFT。
+
+**官方源码优先**：
+- 固定的 XiaoZhi 上游发布版 `v0.9.8`：`main/xiaozhi-server/core/providers/llm/openai/openai.py` 使用 `stream=True`，`_apply_thinking_disabled` 只为命中已知上游域名的请求注入参数；**无法直接从 YAML 对任意 OpenAI 兼容代理通用关闭推理**。
+- 官方仓库最新主分支的同一 `openai.py` 已支持实例级 `thinking` (`off/low/medium/high`) 及 `chat_template_kwargs`，属于现成成熟功能，后续评估官方版本升级/配置复用；但这不是对现有生产固定 Docker 摘要所支持能力的证明。其 `thinking: off` 使用 `extra_body.thinking.type=disabled`，并非各 OpenAI/兼容模型的统一协议，**不能直接当作通用修复**。
+- 官方模型 API 文档：OpenAI Chat Completions `reasoning_effort=low` 的适用性由具体模型决定，部分新模型明确不支持 `none`；阿里云 Qwen3.6/3.7/3.8 部分混合推理模型通过 `extra_body={"enable_thinking":false}` 关闭；DeepSeek 官方有其 `extra_body={"thinking":{"type":"disabled"}}` 格式。来源分别为 https://developers.openai.com/api/docs/guides/reasoning 、 https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions 、 https://api-docs.deepseek.com/guides/thinking_mode/ 。**仅特定官方型号的精确 ID 白名单可进行隔离请求测试**。
+
+**PR #24 同 PR 内增补**：现有 `measure-official-llm-edge-first-voice.py --compare-low`。读取运行容器内本地原生 YAML，仅对文档支持的精确型号测试，绝不显示私有模型 ID/地址/API Key、正文或推理；未识别型号时零 API 调用返回 BLOCKED；已由当前固定 XiaoZhi 版本自动应用同等禁思考规则的官方直连地址返回 ALREADY_APPLIED。其余最多两次小规模官方 SDK Chat Completions 流式调用（相同短输入、同一型号、每次至多 64 Token、零 SDK 重试、固定超时）：一轮原配置，一轮官方文档低推理参数；只输出两个首个 SSE/有效文本时间和初步性能对照。经第三方代理时标注 `RELAY_UNVERIFIED`，API 成功/变快**并不能证明代理严格应用了参数**。一次单样本 A/B 仅为候选筛选，非生产验收。
+
+**下一步依赖和验收**：官方文档白名单 + 本地语法/安全 CI → 用户单次授权隔离 A/B（可能计费）→ 根据对照选择已验证的官方版本与配置能力或已有快速模型方案；若缺少成熟兼容实现不准私自新增模型调用引擎。上线前明确在用实体 4B 是否共用该全局 LLM 配置，只对目标服务做备份/可逆发布；必须验证 ChatGPT WebUI 文字、图片、搜索、原有语音及 4B 不回归，最后才确认 iPhone 真机首帧指标。P0/P1/P2/P3 权重、8 PR、现有 PR #24 Draft、整体 50% 均不改变。
