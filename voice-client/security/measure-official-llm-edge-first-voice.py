@@ -393,14 +393,15 @@ def self_test():
     assert "'--audit'" in CONTAINER_PROGRAM
     assert "'--measure'" in CONTAINER_PROGRAM
     assert "'--trace-stream'" in CONTAINER_PROGRAM
+    import io
+    import contextlib
     from types import SimpleNamespace
     def fake_stream(events):
         for event in events:
             yield SimpleNamespace(choices=[
                 SimpleNamespace(delta=SimpleNamespace(**event))])
     timeline = iter([1.0, 2.0, 12.0])
-    metrics = env['examine_raw_chunks'] if False else None
-    # Audit pure timing classification with no vendor API access.
+     # Audit pure timing classification with no vendor API access.
     env1 = {'__name__': 'unit-test'}
     exec(CONTAINER_PROGRAM, env1)
     scored = env1['examine_raw_chunks'](
@@ -432,8 +433,6 @@ def self_test():
     assert REPORT_RE.fullmatch('VOICE_PROFILE_RAW_FIRST_EVENT_S=0.318')
     compile(CONTAINER_PROGRAM, 'isolated-in-container-profile', 'exec')
     # Test real execution protocol with mock providers: no network, keys or files.
-    import io
-    import contextlib
     env = {'__name__': 'unit-test'}
     exec(CONTAINER_PROGRAM, env)
     env['config'] = lambda: {
@@ -444,9 +443,16 @@ def self_test():
     async def fake_tts(cfg):
         return True
     env['tts_probe_capture'] = fake_tts
+    env['trace_official_raw_stream'] = lambda cfg: {
+        'first_event': 1.0, 'first_reasoning': 2.0,
+        'first_content': 12.0, 'first_plain': 12.0,
+        'first_clause': 12.0, 'events': 3,
+        'reasoning_events': 2, 'text_events': 1,
+        'think_seen': False, 'verdict': 'EARLY_REASONING_LATE_TEXT'
+    }
     argv = sys.argv
     try:
-        for mode in ('--audit', '--measure'):
+        for mode in ('--audit', '--measure', '--trace-stream'):
             sys.argv = ['ci', mode]
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -456,6 +462,12 @@ def self_test():
             if mode == '--audit':
                 assert 'VOICE_PROFILE_API_REQUESTS=0' in result
                 assert 'VOICE_PROFILE_LLM_FIRST_CONTENT_S=' not in result
+            elif mode == '--trace-stream':
+                assert 'VOICE_PROFILE_TRACE_API_REQUEST_LIMIT=1' in result
+                assert 'VOICE_PROFILE_RAW_FIRST_EVENT_S=1.000' in result
+                assert 'VOICE_PROFILE_RAW_DIAGNOSIS=EARLY_REASONING_LATE_TEXT' in result
+                assert 'VOICE_PROFILE_TRACE_STATUS=PASS' in result
+                assert 'VOICE_PROFILE_TTS_PROBE_STATUS=' not in result
             else:
                 assert 'VOICE_PROFILE_LLM_FIRST_CONTENT_S=0.700' in result
                 assert 'VOICE_PROFILE_LLM_FIRST_CLAUSE_S=1.100' in result
