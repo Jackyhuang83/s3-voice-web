@@ -34,7 +34,7 @@ UNTOUCHED = ("webui/index.html", "webui/app.js", "webui/app.css",
 
 
 def blob(data):
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
 
 def sha256(data):
