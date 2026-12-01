@@ -87,6 +87,20 @@ test('210 x 60ms Opus PCM burst (12.6s) drains in native Web Audio order without
   assert.equal(state.speaking,false);
   assert.deepEqual(micCommands,['start'],'mic resumes once after final audible buffer');
   assert.match(state.ws.readyState.toString(),/1/);
+  // The same authenticated WS call must support a second auto-listen turn.
+  state.ttsStopped=false;state.speaking=true;
+  for(let n=0;n<18;n++){
+    state.audioQueue.push(new Float32Array(960).fill(0.4));
+    state.audioQueuedSamples+=960;
+  }
+  const start=created.length;
+  testApi.pumpPlayback(state);
+  state.ttsStopped=true;
+  for(let n=start;n<start+18;n++)created[n].finish();
+  assert.equal(created.length,228);
+  assert.equal(state.cancelled,false);
+  assert.deepEqual(micCommands,['start','start'],
+    'both turns must resume listening only after their own actual tails');
 });
 
 test('explicit stop cancels scheduled and unscheduled audio without restoring microphone',()=>{
