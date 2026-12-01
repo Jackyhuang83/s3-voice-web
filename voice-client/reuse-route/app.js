@@ -15,6 +15,7 @@
   const logoutBtn = el("logoutBtn");
   const sessionBar = el("ownerSessionBar");
   const base = "/webui/api/";
+  let loginGeneration = 0; // Prevent a stale startup session probe from undoing a completed login.
 
   function setLogin(active) {
     loginView.hidden = active;
@@ -34,7 +35,7 @@
       headers: { Accept: "application/json" },
       ...options
     });
-    if (response.status !== 200) throw new Error("原有语音服务拒绝访问");
+    if (response.status !== 200) throw new Error("AUTH_HTTP_" + response.status);
     const data = await response.json();
     if (typeof data?.authenticated !== "boolean") throw new Error("认证响应异常");
     return data.authenticated;
@@ -42,6 +43,7 @@
 
   loginForm.addEventListener("submit", async event => {
     event.preventDefault();
+    ++loginGeneration;
     const secret = password.value;
     password.value = "";
     loginBtn.disabled = true;
@@ -53,18 +55,25 @@
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ secret })
       });
-      // Secure HttpOnly __Host-s3voice Cookie must have actually been stored.
-      if (!ok || !(await request("session"))) throw new Error("session not established");
+      // Preserve the proven old UI contract: the original Auth POST/200
+      // authenticated:true is the login result. A second GET /session is NOT
+      // part of login and may be denied by an independently scoped edge.
+      // The original Caddy forward_auth remains authoritative for voice WS.
+      if (!ok) throw new Error("AUTH_RESPONSE_FALSE");
       setLogin(true);
-    } catch {
+    } catch (error) {
       setLogin(false);
-      loginError.textContent = "登录失败，请核对访问密码或稍后重试。";
+      const code = /^AUTH_HTTP_(\d{3})$/.exec(String(error?.message || ""));
+      loginError.textContent = code
+        ? "登录接口拒绝访问（HTTP " + code[1] + "），不是会话检查失败。"
+        : "登录请求失败；未确认密码错误，请检查连接后重试。";
     } finally {
       loginBtn.disabled = false;
     }
   });
 
   logoutBtn.addEventListener("click", async () => {
+    ++loginGeneration;
     // Trigger the original audio-ui.mjs listener on this SAME logout button:
     // stop microphone, all Opus sources and WS before ending the session.
     logoutBtn.disabled = true;
@@ -77,8 +86,13 @@
   });
 
   setLogin(false);
+  const startupGeneration = loginGeneration;
   void (async () => {
-    try { setLogin(await request("session")); }
-    catch { setLogin(false); }
+    try {
+      const active = await request("session");
+      if (startupGeneration === loginGeneration) setLogin(active);
+    } catch {
+      if (startupGeneration === loginGeneration) setLogin(false);
+    }
   })();
 })();
