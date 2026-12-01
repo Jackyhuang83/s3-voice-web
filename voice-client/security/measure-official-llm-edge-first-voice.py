@@ -33,7 +33,14 @@ def show(key, value):
                "NO_STREAM_EVENTS", "LATE_FIRST_SSE_EVENT",
                "EARLY_REASONING_LATE_TEXT", "NO_VISIBLE_TEXT",
                "EARLY_EVENT_LATE_TEXT", "FIRST_TEXT_UNDER_8S",
-               "ONE_SYNTHETIC_SHORT_REQUEST"}
+               "ONE_SYNTHETIC_SHORT_REQUEST", "PRESENT", "ABSENT",
+               "PROVIDER_INIT", "REQUEST_BUILD", "THINKING_POLICY",
+               "STREAM_OPEN", "STREAM_READ", "STREAM_CLOSE",
+               "SDK_API_ERROR", "SDK_TIMEOUT", "SDK_CONNECTION",
+               "SDK_INVALID_REQUEST", "SDK_ACCESS_DENIED",
+               "SDK_RATE_LIMITED", "SDK_SERVER_ERROR",
+               "SDK_RESPONSE_INVALID", "MISSING_UPSTREAM_HELPER",
+               "LOCAL_COMPAT_ERROR", "UNCLASSIFIED"}
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = f"{value:.3f}" if isinstance(value, float) else str(value)
     if value not in allowed and not value.replace('.', '', 1).isdigit():
@@ -197,28 +204,84 @@ def examine_raw_chunks(stream, started, clock=time.monotonic):
         'verdict': verdict,
     }
 
+class SafeStreamFailure(Exception):
+    """Fixed-vocabulary problem classification; never expose error messages."""
+    def __init__(self, phase, category, http_status=None):
+        super().__init__("redacted")
+        self.phase, self.category, self.http_status = phase, category, http_status
+
+def classify_stream_exception(exc):
+    name = type(exc).__name__
+    if name in ('APITimeoutError', 'TimeoutError'):
+        return 'SDK_TIMEOUT'
+    if name in ('APIConnectionError', 'ConnectError', 'ReadError'):
+        return 'SDK_CONNECTION'
+    if name in ('RateLimitError',):
+        return 'SDK_RATE_LIMITED'
+    if name in ('BadRequestError', 'UnprocessableEntityError'):
+        return 'SDK_INVALID_REQUEST'
+    if name in ('AuthenticationError', 'PermissionDeniedError'):
+        return 'SDK_ACCESS_DENIED'
+    if name in ('InternalServerError',):
+        return 'SDK_SERVER_ERROR'
+    if name in ('APIResponseValidationError',):
+        return 'SDK_RESPONSE_INVALID'
+    if name in ('AttributeError', 'TypeError', 'ValueError', 'KeyError', 'ImportError'):
+        return 'LOCAL_COMPAT_ERROR'
+    if name in ('APIStatusError', 'OpenAIError', 'APIError'):
+        return 'SDK_API_ERROR'
+    return 'UNCLASSIFIED'
+
 def trace_official_raw_stream(lcfg):
-    # Reuse official SDK client + official model config and host-specific
-    # thinking policy. Do NOT invent provider-unsupported extra_body options.
-    from core.providers.llm.openai.openai import LLMProvider
-    provider = LLMProvider({**lcfg, 'max_tokens': 96, 'timeout': 26})
-    client = provider.client.with_options(max_retries=0)
-    params = {
-        'model': provider.model_name,
-        'messages': [
-            {'role':'system', 'content':'请用简短的中文回答，不要使用工具。'},
-            {'role':'user', 'content':'用一句简短中文说声你好。'},
-        ],
-        'stream': True,
-        'max_tokens': 96,
-    }
-    provider._apply_thinking_disabled(params)
-    started = time.monotonic()
-    stream = client.chat.completions.create(**params)
+    # Use the exact upstream SDK object and model/provider configuration,
+    # preserving existing supported thinking policy when available. Older
+    # official images can lack _apply_thinking_disabled despite same tag name.
+    phase = 'PROVIDER_INIT'
     try:
-        return examine_raw_chunks(stream, started)
-    finally:
-        stream.close()
+        from core.providers.llm.openai.openai import LLMProvider
+        provider = LLMProvider({**lcfg, 'max_tokens': 64, 'timeout': 26})
+        client = provider.client.with_options(max_retries=0)
+        phase = 'REQUEST_BUILD'
+        params = {
+            'model': provider.model_name,
+            'messages': [
+                {'role':'system', 'content':'请用简短的中文回答，不要使用工具。'},
+                {'role':'user', 'content':'用一句简短中文说声你好。'},
+            ],
+            'stream': True,
+            'max_tokens': 64,
+        }
+        phase = 'THINKING_POLICY'
+        policy = getattr(provider, '_apply_thinking_disabled', None)
+        if policy is None:
+            # If the pinned running server lacks this newer upstream helper,
+            # omit extra_body just like its regular legacy response() path.
+            policy_status = 'ABSENT'
+        elif callable(policy):
+            policy(params)
+            policy_status = 'PRESENT'
+        else:
+            raise AttributeError('incompatible official provider policy')
+        phase = 'STREAM_OPEN'
+        started = time.monotonic()
+        stream = client.chat.completions.create(**params)
+        phase = 'STREAM_READ'
+        try:
+            metrics = examine_raw_chunks(stream, started)
+        finally:
+            phase = 'STREAM_CLOSE'
+            stream.close()
+        return metrics, policy_status
+    except Exception as exc:
+        http_status = getattr(exc, 'status_code', None)
+        if type(http_status) is not int or http_status not in (
+            400, 401, 403, 404, 408, 409, 422, 429, 500, 502, 503, 504
+        ):
+            http_status = None
+        raise SafeStreamFailure(
+            phase, classify_stream_exception(exc), http_status
+        ) from None
+
 
 def emit_trace(metrics):
     for key, value in (
@@ -264,12 +327,21 @@ def main():
         try:
             # Exceptions and original SDK logging never leave this process.
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                stats = trace_official_raw_stream(lcfg)
+                stats, policy_status = trace_official_raw_stream(lcfg)
+            show('TRACE_POLICY_STATUS', policy_status)
             emit_trace(stats)
             show('TRACE_STATUS', 'PASS')
+        except SafeStreamFailure as exc:
+            show('TRACE_ERROR_PHASE', exc.phase)
+            show('TRACE_ERROR_CLASS', exc.category)
+            if exc.http_status is not None:
+                show('TRACE_HTTP_STATUS', exc.http_status)
+            show('TRACE_STATUS', 'ERROR')
         except TimeoutError:
+            show('TRACE_ERROR_CLASS', 'SDK_TIMEOUT')
             show('TRACE_STATUS', 'TIMEOUT')
         except Exception:
+            show('TRACE_ERROR_CLASS', 'UNCLASSIFIED')
             show('TRACE_STATUS', 'ERROR')
         finally:
             signal.alarm(0)
@@ -343,7 +415,9 @@ REPORT_KEYS = {
     'RAW_FIRST_CONTENT_S', 'RAW_FIRST_PLAIN_TEXT_S',
     'RAW_FIRST_PUNCTUATION_S', 'RAW_EVENT_COUNT',
     'RAW_REASONING_EVENT_COUNT', 'RAW_TEXT_EVENT_COUNT',
-    'RAW_THINK_TAG_SEEN', 'RAW_DIAGNOSIS'
+    'RAW_THINK_TAG_SEEN', 'RAW_DIAGNOSIS',
+    'TRACE_ERROR_PHASE', 'TRACE_ERROR_CLASS', 'TRACE_HTTP_STATUS',
+    'TRACE_POLICY_STATUS'
 }
 
 def docker(args, **opts):
@@ -443,13 +517,18 @@ def self_test():
     async def fake_tts(cfg):
         return True
     env['tts_probe_capture'] = fake_tts
-    env['trace_official_raw_stream'] = lambda cfg: {
+    env['trace_official_raw_stream'] = lambda cfg: ({
         'first_event': 1.0, 'first_reasoning': 2.0,
         'first_content': 12.0, 'first_plain': 12.0,
         'first_clause': 12.0, 'events': 3,
         'reasoning_events': 2, 'text_events': 1,
         'think_seen': False, 'verdict': 'EARLY_REASONING_LATE_TEXT'
-    }
+    }, 'ABSENT')
+    class MockSourceError(Exception):
+        pass
+    assert env1['classify_stream_exception'](AttributeError('private')) == 'LOCAL_COMPAT_ERROR'
+    assert env1['classify_stream_exception'](MockSourceError('private')) == 'UNCLASSIFIED'
+    assert env1['classify_stream_exception'](TimeoutError('private')) == 'SDK_TIMEOUT'
     argv = sys.argv
     try:
         for mode in ('--audit', '--measure', '--trace-stream'):
@@ -467,6 +546,7 @@ def self_test():
                 assert 'VOICE_PROFILE_RAW_FIRST_EVENT_S=1.000' in result
                 assert 'VOICE_PROFILE_RAW_DIAGNOSIS=EARLY_REASONING_LATE_TEXT' in result
                 assert 'VOICE_PROFILE_TRACE_STATUS=PASS' in result
+                assert 'VOICE_PROFILE_TRACE_POLICY_STATUS=ABSENT' in result
                 assert 'VOICE_PROFILE_TTS_PROBE_STATUS=' not in result
             else:
                 assert 'VOICE_PROFILE_LLM_FIRST_CONTENT_S=0.700' in result
