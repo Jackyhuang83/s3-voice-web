@@ -247,7 +247,7 @@ jobs:
           source = Path("voice-client/security/publish-audio-queue-fix.py").read_text()
           compile(source, "audio-fifo-publisher", "exec")
           assert 'OLD_BLOB = "65d2dfc95000f84c67d6b121955cf9801dc1400a"' in source
-          assert 'NEW_BLOB = "fd59fa9770451a6e0cf5658ead6fd67513978954"' in source
+          assert 'NEW_BLOB = "37d9224cfd2ceded738cbbef70885d4be9afc23a"' in source
           for term in ("AUDIO_FIFO_ORIGINAL_BACKUP_PASS",
                        "AUDIO_FIFO_AUTOMATIC_RESTORE_PASS",
                        "AUDIO_FIFO_CF_CADDY_AUTH_OPUS_UI_DOCKER_UNCHANGED_PASS",
