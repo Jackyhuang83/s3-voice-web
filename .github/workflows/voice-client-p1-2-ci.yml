@@ -253,9 +253,11 @@ jobs:
                            "from core.providers.tts.edge import TTSProvider",
                            'VOICE_PROFILE_SYNTHETIC_SECURITY_AND_SYNTAX_PASS'):
               assert required in s, required
+          # Ignore self-test's *negative assertions* when scanning operational code.
+          operational = s.split('def self_test():')[0]
           for prohibited in ('docker restart', 'docker compose', 'docker stop',
                              'cloudflared tunnel route', 'open("data/.config.yaml","w")'):
-              assert prohibited not in s, prohibited
+              assert prohibited not in operational, prohibited
           print('VOICE_OFFICIAL_PROVIDER_BENCH_NO_PRODUCTION_MUTATION_PASS')
           PY
           python3 -B - <<'PY'
