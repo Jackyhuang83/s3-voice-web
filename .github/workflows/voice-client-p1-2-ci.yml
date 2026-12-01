@@ -227,7 +227,7 @@ jobs:
           from pathlib import Path
           src=Path('voice-client/security/publish-existing-webui.py').read_text()
           compile(src, 'existing-route-publication', 'exec')
-          assert 'COMMIT = "85f1164da5f3cb820b32c49ab9bcd1a4ef4cba90"' in src
+          assert 'COMMIT = "a955b2fad4fa4cb1876806331cf59bc1229fa472"' in src
           for term in ('/webui/', '/webui/ws', '/webui/audio-ui.mjs',
                        'NEW_VOICE_EXISTING_ROUTE_BACKUP_CREATED_PASS',
                        'NEW_VOICE_EXISTING_ROUTE_ROLLBACK_PASS',
