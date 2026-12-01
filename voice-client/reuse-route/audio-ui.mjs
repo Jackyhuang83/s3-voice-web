@@ -257,7 +257,8 @@ async function openVoice() {
             stopVoice(state);
             return;
           }
-          state.audioQueue.push(floatSamples);
+          // Own the decoded PCM independently of the WASM decoder scratch buffer.
+          state.audioQueue.push(floatSamples.slice());
           state.audioQueuedSamples += floatSamples.length;
           state.received++;
           pumpPlayback(state);
