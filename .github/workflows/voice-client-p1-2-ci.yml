@@ -722,6 +722,8 @@ jobs:
           PY
           npm install --prefix "$RUNNER_TEMP/p3-parser" --ignore-scripts --no-audit --no-fund acorn@8.16.0 @jridgewell/trace-mapping@0.3.31
           node voice-client/security/prepare-native-voice-navigation.cjs "$RUNNER_TEMP/p3-baseline/payload/build" "$RUNNER_TEMP/p3-navigation" "$RUNNER_TEMP/p3-parser"
+      - name: Verify publisher reproduces exact candidate bytes
+        run: python3 -B voice-client/security/publish-native-voice-navigation.py verify-candidate --baseline "$RUNNER_TEMP/p3-baseline/payload/build/_app/immutable/chunks/BJqvur85.js" --candidate "$RUNNER_TEMP/p3-navigation/voice-button.js"
       - name: Scan exact single-chunk candidate before artifact upload
         run: bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/p3-navigation"
       - name: Report verified public replacement manifest only
