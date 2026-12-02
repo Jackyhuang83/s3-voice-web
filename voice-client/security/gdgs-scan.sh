@@ -21,9 +21,10 @@ run_scan() {
     return
   fi
   if [[ "$rc" == 23 && -s "$report" ]]; then
-    GDGS_SCOPE="$scope" python3 - "$report" <<'PY'
-import collections,json,os,re,sys
-# Only aggregate rule identifiers/counts; never emit file contents or secrets.
+    GDGS_SCOPE="$scope" GDGS_TRACKED_ROOT="$base/tracked" python3 - "$report" <<'PY'
+import collections,hashlib,json,os,re,sys
+# Only aggregate rule identifiers/counts and opaque source locations.
+# Never emit file names, matches, secrets, fingerprint strings or reports.
 try:
     rows=json.load(open(sys.argv[1],encoding="utf8"))
     if not isinstance(rows,list) or not rows:
@@ -34,6 +35,24 @@ try:
         if not isinstance(rule,str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",rule):
             rule="unknown"
         counts[rule]+=1
+        # Hash the repository-relative path, never the secret itself.
+        path=row.get("File")
+        if isinstance(path,str) and path:
+            if os.environ["GDGS_SCOPE"]=="TRACKED_SOURCE":
+                root=os.environ["GDGS_TRACKED_ROOT"]
+                if os.path.isabs(path):
+                    path=os.path.relpath(path,root)
+            path=path.removeprefix("./")
+            path_id=hashlib.sha256(path.encode("utf8")).hexdigest()
+        else:
+            path_id="unknown"
+        commit=row.get("Commit","")
+        if not isinstance(commit,str) or not re.fullmatch(r"[0-9a-f]{40,64}",commit):
+            commit="unknown"
+        line=row.get("StartLine")
+        if type(line) is not int or not 0<line<=100000000:
+            line=0
+        print("GDGS_GITLEAKS_LOCATION scope="+os.environ["GDGS_SCOPE"]+" rule="+rule+" path_sha256="+path_id+" commit="+commit+" line="+str(line))
     prefix="GDGS_GITLEAKS_"+os.environ["GDGS_SCOPE"]
     print(prefix+"_FINDINGS_COUNT="+str(len(rows)))
     for rule,count in sorted(counts.items()):
