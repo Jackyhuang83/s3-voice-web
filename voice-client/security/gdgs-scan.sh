@@ -95,6 +95,54 @@ if not expected.issubset(found):
 print("GDGS_GITLEAKS_REVIEWED_CONFIG_CANARY_PASS")
 PY
 }
+# Candidate-specific verification of public Git integrity metadata. No source
+# files are excluded; only exact independently reproduced object IDs in
+# the root manifest are eligible. All other rules and decoder passes remain.
+prepare_reasoning_scan_config() {
+  python3 - "$1" "$base/reasoning.toml" <<'PY'
+import hashlib,json,pathlib,re,runpy,sys
+root=pathlib.Path(sys.argv[1]).resolve()
+manifest=root/"manifest.json"
+if not manifest.is_file() or manifest.is_symlink():
+    raise SystemExit("GDGS_REASONING_MANIFEST_BLOCKED")
+m=json.loads(manifest.read_text(encoding="utf8"))
+g=runpy.run_path("voice-client/security/prepare-reasoning-candidate.py")
+blob=g["blob"]
+official=g["OFFICIAL"]
+web=g["WEB"]
+original={name:g["checked"]((g["ROOT"]/"reuse-route"/name).read_bytes(),sha)
+          for name,sha in web.items()}
+baseline,app_blob=g["unified_browser_baseline"](original)
+paths={"server/"+p for p in official}|{"web/"+p for p in web}|{
+    "auth/webui_auth.py","auth/s3voice_reasoning_native_auth.py"}
+actual={str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+if actual!=paths|{"manifest.json"} or any(p.is_symlink() for p in root.rglob("*")):
+    raise SystemExit("GDGS_REASONING_MANIFEST_FILE_SET_BLOCKED")
+expected={
+    "upstream_commit":g["UPSTREAM"],
+    "official_original_blobs":official,
+    "browser_original_blobs":{k:blob(v.encode()) for k,v in baseline.items()},
+    "unchanged_unified_login_app_blob":app_blob,
+    "original_legacy_browser_blobs":web,
+    "candidate_blobs":{p:blob((root/p).read_bytes()) for p in sorted(paths)},
+    "native_auth_manager_blob":official[g["AUTH_MANAGER"]],
+}
+if any(m.get(k)!=v for k,v in expected.items()):
+    raise SystemExit("GDGS_REASONING_MANIFEST_INTEGRITY_BLOCKED")
+# Exact audited Git object IDs only, not arbitrary manifest values.
+values=set()
+for v in expected.values():
+    values.update(v.values() if isinstance(v,dict) else [v])
+if not all(isinstance(v,str) and re.fullmatch(r"[0-9a-f]{40}",v) for v in values):
+    raise SystemExit("GDGS_REASONING_MANIFEST_FORMAT_BLOCKED")
+config='[extend]\nuseDefault = true\n\n[[allowlists]]\n'
+config+='targetRules = ["generic-api-key"]\ncondition = "AND"\nregexTarget = "secret"\n'
+config+="paths = ['''(?:^|/)manifest[.]json$''']\n"
+config+="regexes = ["+", ".join("'''^"+v+"$'''" for v in sorted(values))+"]\n"
+pathlib.Path(sys.argv[2]).write_text(config,encoding="utf8")
+print("GDGS_REASONING_MANIFEST_INDEPENDENT_BLOB_CHECK_PASS")
+PY
+}
 run_scan() {
   local scope="$1"
   shift
@@ -106,7 +154,7 @@ run_scan() {
     return
   fi
   if [[ "$rc" == 23 && -s "$report" ]]; then
-    GDGS_SCOPE="$scope" GDGS_TRACKED_ROOT="$base/tracked" python3 - "$report" <<'PY'
+    GDGS_SCOPE="$scope" GDGS_TRACKED_ROOT="$base/tracked" GDGS_CANDIDATE_ROOT="${GDGS_CANDIDATE_ROOT:-}" python3 - "$report" <<'PY'
 import collections,hashlib,json,os,re,sys
 # Only aggregate rule identifiers/counts and opaque source locations.
 # Never emit file names, matches, secrets, fingerprint strings or reports.
@@ -128,6 +176,28 @@ try:
                 if os.path.isabs(path):
                     path=os.path.relpath(path,root)
             path=path.removeprefix("./")
+            if os.environ["GDGS_SCOPE"]=="CANDIDATE":
+                candidate=os.environ["GDGS_CANDIDATE_ROOT"]
+                if candidate and os.path.isabs(path):
+                    path=os.path.relpath(path,candidate)
+                # Only identify known public build paths; arbitrary names
+                # and source text are never emitted.
+                if path in ("manifest.json","source-manifest.json","SHA256SUMS"):
+                    print("GDGS_CANDIDATE_PUBLIC_FILE="+path)
+                elif re.fullmatch(r"build/_app/immutable/(?:chunks|nodes|entry)/[A-Za-z0-9_.-]{1,100}[.]js",path):
+                    print("GDGS_CANDIDATE_PUBLIC_FILE="+path)
+                else:
+                    ext=os.path.splitext(path)[1].lower()
+                    if ext in (".js",".mjs",".json",".html",".css",".wasm",".py",".map",".txt"):
+                        print("GDGS_CANDIDATE_FILE_TYPE="+ext)
+                # Compare copied public upstream static files byte-for-byte.
+                # No source contents, paths from arbitrary files, or keys logged.
+                if candidate and path.startswith("build/") and ".." not in path.split("/"):
+                    src=os.path.join("official-openwebui","static",path[6:])
+                    dest=os.path.join(candidate,path)
+                    if os.path.isfile(src) and os.path.isfile(dest):
+                        import filecmp
+                        print("GDGS_CANDIDATE_UPSTREAM_STATIC_IDENTICAL="+str(filecmp.cmp(src,dest,shallow=False)).lower())
             path_id=hashlib.sha256(path.encode("utf8")).hexdigest()
         else:
             path_id="unknown"
@@ -166,9 +236,26 @@ case "${1:-}" in
     run_scan TRACKED_SOURCE dir --config "$base/reviewed.toml" "$base/tracked" || rc=1
     exit "$rc"
     ;;
+  --reasoning-directory)
+    [[ $# == 2 && -d "$2" ]]
+    prepare_reasoning_scan_config "$2"
+    # Independently exercise the new exact-value config against a fictitious
+    # key in the same manifest path; failure is always blocking.
+    mkdir "$base/reasoning-canary"
+    python3 - "$base/reasoning-canary/manifest.json" <<'PY'
+import hashlib,pathlib,sys
+value=hashlib.sha256(b"gdgs-manifest-canary-not-a-credential").hexdigest()
+pathlib.Path(sys.argv[1]).write_text('api_'+'key = "'+value+'"\n')
+PY
+    canary_rc=0
+    "$scan" dir "$base/reasoning-canary" --config "$base/reasoning.toml" --redact=100 --exit-code=23 --report-format=json --report-path="$base/reasoning-canary-report.json" >/dev/null 2>&1 || canary_rc=$?
+    [[ "$canary_rc" == 23 && -s "$base/reasoning-canary-report.json" ]]
+    echo GDGS_REASONING_MANIFEST_CANARY_PASS
+    GDGS_CANDIDATE_ROOT="$(realpath "$2")" run_scan CANDIDATE dir --config "$base/reasoning.toml" "$2"
+    ;;
   --directory)
     [[ $# == 2 && -d "$2" ]]
-    run_scan CANDIDATE dir "$2"
+    GDGS_CANDIDATE_ROOT="$(realpath "$2")" run_scan CANDIDATE dir "$2"
     ;;
   *)
     echo GDGS_GITLEAKS_BLOCKED_INVALID_SCOPE
