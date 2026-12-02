@@ -86,6 +86,10 @@ def patch_server(src):
         '                    functions=functions,\n                    **web_reasoning_kwargs,\n                )')
     x = replace_once(x, '                        memory_str, self.config.get("voiceprint", {}), speaker_for_system\n                    ),\n                )',
         '                        memory_str, self.config.get("voiceprint", {}), speaker_for_system\n                    ),\n                    **web_reasoning_kwargs,\n                )')
+    x = replace_once(x, '                    self._handle_function_result(tool_results, depth=depth, streamed_text=streamed_text)\n',
+        '                    self._handle_function_result(tool_results, depth=depth, streamed_text=streamed_text, web_reasoning_effort=web_reasoning_effort)\n')
+    x = replace_once(x, '    def _handle_function_result(self, tool_results, depth, streamed_text=""):\n',
+        '    def _handle_function_result(self, tool_results, depth, streamed_text="", web_reasoning_effort=None):\n')
     x = replace_once(x, '            self.chat(None, depth=depth + 1)\n',
         '            self.chat(None, depth=depth + 1, web_reasoning_effort=web_reasoning_effort)\n')
     p[CONNECTION] = x
