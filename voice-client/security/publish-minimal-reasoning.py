@@ -7,6 +7,8 @@ import contextlib
 import fcntl
 import hashlib
 import hmac
+import io
+import tarfile
 import json
 import os
 from pathlib import Path
@@ -98,50 +100,37 @@ print(json.dumps({"results":out,"modes":supported,"yaml":updated,
                   "old_sha":__import__("hashlib").sha256(original).hexdigest()}))
 '''
 
-READ = r'''
-import pathlib,sys
-p=pathlib.Path(sys.argv[1])
-assert not p.is_symlink()
-if not p.exists(): sys.stdout.buffer.write(b"0")
-else:
-    assert p.is_file()
-    sys.stdout.buffer.write(b"1"+p.read_bytes())
-'''
-WRITE = r'''
-import os,pathlib,stat,sys,tempfile
-p=pathlib.Path(sys.argv[1])
-assert p.parent.is_dir() and not p.is_symlink()
-if sys.argv[2]=="delete":
-    if p.exists(): assert p.is_file(); p.unlink()
-else:
-    b=sys.stdin.buffer.read()
-    if p.exists():
-        st=p.stat(); assert stat.S_ISREG(st.st_mode)
-        mode,uid,gid=stat.S_IMODE(st.st_mode),st.st_uid,st.st_gid
-    else: mode,uid,gid=int(sys.argv[3],8),0,0
-    fd,tmp=tempfile.mkstemp(prefix=".s3voice-release-",dir=p.parent)
-    try:
-        with os.fdopen(fd,"wb") as f: f.write(b);f.flush();os.fsync(f.fileno())
-        os.chown(tmp,uid,gid);os.chmod(tmp,mode);os.replace(tmp,p)
-    finally:
-        if os.path.exists(tmp): os.unlink(tmp)
-'''
+# Docker's existing cp supports running AND stopped containers. Keep rollback
+# available even if a server restart fails. Private data uses the host bind mount.
+def ai_archive(path):
+    raw=dock("cp",AI+":"+path,"-",timeout=15)
+    with tarfile.open(fileobj=io.BytesIO(raw),mode="r:*") as archive:
+        files=archive.getmembers()
+        need(len(files)==1 and files[0].isfile() and files[0].name==Path(path).name
+             and files[0].size<=200000,"SERVER_ARCHIVE_SCOPE")
+        member=files[0]
+        return archive.extractfile(member).read(),member
 
 def ai_read(path):
-    value=ex(AI,"python3","-B","-c",READ,path)
-    need(value[:1] in (b"0",b"1"),"SERVER_FILE_READ")
-    return value[1:] if value[:1]==b"1" else None
+    return ai_archive(path)[0]
 
 def ai_write(path,data):
-    ex(AI,"python3","-B","-c",WRITE,path,
-       "delete" if data is None else "write","600",data=data or b"")
+    need(isinstance(data,bytes) and len(data)<=200000,"SERVER_FILE_SCOPE")
+    _,before=ai_archive(path)
+    buffer=io.BytesIO()
+    with tarfile.open(fileobj=buffer,mode="w") as archive:
+        info=tarfile.TarInfo(Path(path).name)
+        info.mode,info.uid,info.gid=before.mode,before.uid,before.gid
+        info.size=len(data)
+        archive.addfile(info,io.BytesIO(data))
+    dock("cp","-a","-",AI+":"+str(Path(path).parent),data=buffer.getvalue(),timeout=15)
     need(ai_read(path)==data,"SERVER_FILE_VERIFY")
 
 def host_read(path):
     need(not path.is_symlink(),"HOST_PATH_SYMLINK")
     return m["regular"](path) if path.exists() else None
 
-def host_write(path,data):
+def host_write(path,data,mode=0o644):
     need(not path.is_symlink(),"HOST_PATH_SYMLINK")
     if data is None:
         if path.exists(): path.unlink()
@@ -149,7 +138,7 @@ def host_write(path,data):
         m["replace_static"](path,data)
     else:
         with path.open("xb") as f: f.write(data);f.flush();os.fsync(f.fileno())
-        os.chmod(path,0o644)
+        os.chmod(path,mode)
     need(host_read(path)==data,"HOST_FILE_VERIFY")
 
 def targets(docs):
@@ -161,8 +150,14 @@ def targets(docs):
         if p==g["AUTH_MANAGER"]: continue
         loc=SERVER_ROOT+"/"+p
         result["server-"+str(i)]=(lambda x=loc: ai_read(x),lambda v,x=loc:ai_write(x,v))
+    mounts=[x for x in docs[AI]["Mounts"] if x.get("Type")=="bind" and
+            x.get("Destination")==SERVER_ROOT+"/data" and x.get("RW")]
+    need(len(mounts)==1,"SERVER_DATA_BIND_SCOPE")
+    data=Path(mounts[0]["Source"])
+    need(data.is_absolute() and data.is_dir() and not data.is_symlink(),"SERVER_DATA_BIND_PATH")
     for name,loc in (("config",CONFIG),("policy",POLICY)):
-        result[name]=(lambda x=loc:ai_read(x),lambda v,x=loc:ai_write(x,v))
+        p=data/Path(loc).name
+        result[name]=(lambda x=p:host_read(x),lambda v,x=p:host_write(x,v,0o600))
     for name,p in [("auth",auth),("helper",auth.parent/AUTH_MODULE)]+[
             ("web-"+n,web/n) for n in ("index.html","app.css","audio-ui.mjs")]:
         result[name]=(lambda x=p:host_read(x),lambda v,x=p:host_write(x,v))
@@ -261,6 +256,7 @@ def publish():
     t=targets(docs);old={k:v[0]() for k,v in t.items()}
     need(old["policy"] is None and old["helper"] is None,"ALREADY_OR_PARTIALLY_INSTALLED")
     need(old["config"] is not None and old["auth"] is not None,"PRIVATE_CONFIG_MISSING")
+    need(old["config"]==m["get_container_file"](AI,CONFIG),"SERVER_CONFIG_MOUNT_BYTES")
     need(old["auth"]==m["get_container_file"](AUTH,"/project/tools/ai/webui_auth.py"),"AUTH_MOUNT_BYTES")
     src={}
     for p,expected in g["OFFICIAL"].items():
@@ -349,8 +345,7 @@ def main():
     args=parser.parse_args()
     if args.mode=="self-test":
         compile(PROBE,"private-mode-probe","exec")
-        compile(READ,"private-read","exec");compile(WRITE,"private-write","exec")
-        assert MODES==("low","medium","high","none")
+            assert MODES==("low","medium","high","none")
         assert digest(None) is None and digest(b"")!=digest(None)
         say("SELF_TEST_PASS");return
     os.umask(0o077)
@@ -366,12 +361,16 @@ def main():
             for state in sorted(m["BACKUPS"].glob("minimal-reasoning-*/state.json"),reverse=True):
                 meta=json.loads(m["regular"](state))
                 if meta.get("state") in ("publishing","published"):
-                    restore(state.parent,meta,targets(m["identity"]()));return
+                    docs={d["Name"].lstrip("/"):d for d in json.loads(dock("inspect",*m["NAMES"]))}
+                    need(set(docs)==set(m["NAMES"]) and all(docs[k]["Id"]==v[0] for k,v in meta["ident"].items()),"ROLLBACK_CONTAINER_REPLACED")
+                    restore(state.parent,meta,targets(docs));return
             need(False,"NO_RELEASE_BACKUP")
 
 if __name__=="__main__":
     try: main()
     except (Exception,KeyboardInterrupt):
         # Never print exceptions, tracebacks, response bodies or config.
-        say("BLOCKED")
+        exc=sys.exc_info()[1]
+        label=str(exc) if isinstance(exc,m["Blocked"]) and re.fullmatch(r"[A-Z_0-9]{1,80}",str(exc)) else "RUNTIME_OR_GATE_FAILURE"
+        say("BLOCKED_"+label)
         sys.exit(2)
