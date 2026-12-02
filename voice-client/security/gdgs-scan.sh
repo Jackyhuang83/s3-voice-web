@@ -219,6 +219,10 @@ try:
 except Exception:
     print("GDGS_GITLEAKS_REDACTED_SUMMARY_UNAVAILABLE")
 PY
+    if [[ "$scope" == CANDIDATE && "${GDGS_CANDIDATE_ROOT:-}" == */unified-frontend && -d official-openwebui/node_modules ]]; then
+      # The redacted report stays in the private temporary directory.
+      node voice-client/security/diagnose-frontend-source-map.cjs "$report" "$GDGS_CANDIDATE_ROOT" official-openwebui || echo GDGS_FRONTEND_SOURCE_DIAGNOSTIC_BLOCKED
+    fi
     echo "GDGS_GITLEAKS_${scope}_BLOCKED_FINDINGS_REQUIRE_REVIEW"
   else
     echo "GDGS_GITLEAKS_${scope}_BLOCKED_SCANNER_ERROR"
