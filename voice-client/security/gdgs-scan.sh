@@ -48,25 +48,25 @@ regexTarget = "secret"
 paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
 regexes = ['''^MDEyMzQ1Njc4OWFiY2RlZg==$''']
 
-# Only the audited protocol header and its exact non-authentication nonce.
-# Keep a separate immutable-commit-scoped rule for the previous config's
-# historical literal of this same public expression, not current scanner code.
+# Gitleaks v8.30.1 recursively decodes Base64 by default. The same
+# audited 16-byte public handshake nonce is also detected in decoded form.
+# Exact non-sensitive value and exact path only, never skip decoder passes.
 [[allowlists]]
 targetRules = ["generic-api-key"]
-description = "Exact public WebSocket upgrade match"
+description = "Decoded public upgrade nonce"
 condition = "AND"
-regexTarget = "match"
+regexTarget = "secret"
 paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
-regexes = ['''(?:Sec|ec|c)-WebSocket-Key["']\s*:\s*["']MDEyMzQ1Njc4OWFiY2RlZg==["']''']
+regexes = ['''^0123456789abcdef$''']
 
 [[allowlists]]
 targetRules = ["generic-api-key"]
-description = "Historical reviewed public nonce regex literal only"
+description = "Historical public nonce in reviewed config"
 condition = "AND"
-regexTarget = "match"
+regexTarget = "secret"
 commits = ["b713a5de0159727ff685a6dee76f0ca0158f737e"]
 paths = ['''(?:^|/)voice-client/security/gdgs-scan\.sh$''']
-regexes = ['''(?:Sec|ec|c)-WebSocket-Key["']\s*:\s*["']MDEyMzQ1Njc4OWFiY2RlZg==["']''']
+regexes = ['''^MDEyMzQ1Njc4OWFiY2RlZg==$''', '''^0123456789abcdef$''']
 
 GDGS_REVIEWED
 verify_reviewed_config() {
@@ -75,7 +75,7 @@ verify_reviewed_config() {
   python3 - "$fixture" <<'PY'
 import hashlib,pathlib,sys
 root=pathlib.Path(sys.argv[1])/"voice-client"/"security"
-for name in ["prepare-reasoning-candidate.py","read-only-deployed-voice-gates.sh","test-isolated-voice-ws-gate.py","publish-unified-webui.py"]:
+for name in ["prepare-reasoning-candidate.py","read-only-deployed-voice-gates.sh","test-isolated-voice-ws-gate.py","publish-unified-webui.py","gdgs-scan.sh"]:
     value=hashlib.sha256(("gdgs-synthetic-canary-"+name).encode()).hexdigest()
     (root/name).write_text('api_'+'key = "'+value+'"\n')
 PY
@@ -86,7 +86,7 @@ PY
   fi
   python3 - "$report" <<'PY'
 import json,pathlib,sys
-expected=set(["prepare-reasoning-candidate.py","read-only-deployed-voice-gates.sh","test-isolated-voice-ws-gate.py","publish-unified-webui.py"])
+expected=set(["prepare-reasoning-candidate.py","read-only-deployed-voice-gates.sh","test-isolated-voice-ws-gate.py","publish-unified-webui.py","gdgs-scan.sh"])
 rows=json.load(open(sys.argv[1],encoding="utf8"))
 found={pathlib.Path(r["File"]).name for r in rows if r.get("RuleID")=="generic-api-key"}
 if not expected.issubset(found):
