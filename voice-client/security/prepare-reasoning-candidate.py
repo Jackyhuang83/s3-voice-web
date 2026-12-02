@@ -215,6 +215,18 @@ def patch_server(src):
         compile(source, path, "exec")
     return p
 
+def unified_browser_baseline(src):
+    # Reproduce the already-published framing and unified-login transformation.
+    helper=ROOT/"security"/"publish-unified-login.py"
+    if blob(helper.read_bytes())!=LOGIN_REF:
+        raise ValueError("UNIFIED_LOGIN_ADAPTER_PIN_MISMATCH")
+    login=runpy.run_path(str(helper))
+    p=dict(src)
+    landing=replace_once(p["index.html"],"frame-ancestors 'none'","frame-ancestors 'self'")
+    p["index.html"]=login["html_overlay"](landing.encode()).decode("utf8")
+    assert 'id="loginForm"' not in p["index.html"]
+    return p,blob(login["APP"].encode())
+
 def patch_browser(src):
     p = dict(src)
     p["index.html"] = replace_once(p["index.html"],
@@ -561,6 +573,47 @@ def test_web_auth(source, native_source):
         else: sys.modules[mod.__name__]=prior
     print("VOICE_REASONING_UNIFIED_AUTH_NATIVE_PROOF_PASS")
 
+
+def patch_caddy(source):
+    """Only adapt the authenticated browser WS route; never replace live config."""
+    copy="copy_headers X-S3-WS-Authorization>Authorization X-S3-WS-Device>Device-Id X-S3-WS-Client>Client-Id"
+    if source.count(copy)!=1 or PROOF_HEADER in source:
+        raise ValueError("CADDY_PROOF_COPY_ANCHOR_MISMATCH")
+    at=source.index(copy)
+    gate=source.rfind("forward_auth ",0,at)
+    route=source.rfind("route {",0,gate)
+    if gate<0 or route<0:
+        raise ValueError("CADDY_FORWARD_AUTH_ROUTE_MISSING")
+    prefix=source[route:gate]
+    for name in ("Authorization","Device-Id","Client-Id","X-S3-WS-Authorization",
+                 "X-S3-WS-Device","X-S3-WS-Client","X-S3-Gateway-Secret"):
+        if prefix.count("request_header -"+name+"\n")!=1:
+            raise ValueError("CADDY_ORIGINAL_HEADER_STRIP_MISMATCH")
+    if "uri /internal/ws-auth" not in source[gate:at]:
+        raise ValueError("CADDY_ORIGINAL_AUTH_ENDPOINT_MISMATCH")
+    source=replace_once(source,"request_header -Authorization\n",
+        "request_header -"+PROOF_HEADER+"\n"+
+        "            request_header -Authorization\n")
+    source=replace_once(source,copy,copy+" "+PROOF_HEADER)
+    return source
+
+def test_caddy_adapter():
+    source=(ROOT/"security"/"isolated-voice-ws.Caddyfile").read_text()
+    candidate=patch_caddy(source)
+    assert candidate.count(PROOF_HEADER)==2
+    assert candidate.index("request_header -"+PROOF_HEADER)<candidate.index("forward_auth ")
+    assert candidate.index("copy_headers")<candidate.index("reverse_proxy ")
+    assert candidate.replace("request_header -"+PROOF_HEADER+"\n            ","",1).replace(
+        "X-S3-WS-Client>Client-Id "+PROOF_HEADER,"X-S3-WS-Client>Client-Id",1)==source
+    try:
+        patch_caddy(candidate)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("duplicate overlay not rejected")
+    print("VOICE_REASONING_CADDY_EXACT_GATE_ADAPTER_PASS")
+    return candidate
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--artifact", type=Path, help="new candidate archive under an existing temporary directory")
@@ -573,7 +626,12 @@ def main():
     src=read_official()
     web={name:checked((ROOT/"reuse-route"/name).read_bytes(),sha) for name,sha in WEB.items()}
     server=patch_server(src)
-    browser=patch_browser(web)
+    baseline,app_blob=unified_browser_baseline(web)
+    browser=patch_browser(baseline)
+    assert 'id="loginForm"' not in browser["index.html"]
+    assert "frame-ancestors 'self'" in browser["index.html"]
+    test_caddy_adapter()
+    print("VOICE_REASONING_UNIFIED_LOGIN_BASELINE_PRESERVED_PASS")
     test_server(server)
     test_proof(server)
     ref=read_web_auth_reference()
@@ -600,7 +658,9 @@ def main():
             "candidate_only": True,
             "upstream_commit": UPSTREAM,
             "official_original_blobs": OFFICIAL,
-            "browser_original_blobs": WEB,
+            "browser_original_blobs": {name:blob(source.encode()) for name,source in baseline.items()},
+            "unchanged_unified_login_app_blob": app_blob,
+            "original_legacy_browser_blobs": WEB,
             "candidate_blobs": {
                 str(file.relative_to(root)): blob(file.read_bytes())
                 for file in sorted(root.rglob("*")) if file.is_file()
