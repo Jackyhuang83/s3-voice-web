@@ -48,6 +48,16 @@ regexTarget = "secret"
 paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
 regexes = ['''^MDEyMzQ1Njc4OWFiY2RlZg==$''']
 
+# Residual duplicate at historical/current line 182 is the same reviewed
+# public handshake expression. Exact whole-line match, not a path exclusion.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+description = "Exact reviewed unauthenticated HTTP upgrade probe expression"
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
+regexes = ['''^        headers\.update\(\{"Origin":"https://webvoice\.cncloudx\.com","Connection":"Upgrade","Upgrade":"websocket","Sec-WebSocket-Version":"13","Sec-WebSocket-Key":"MDEyMzQ1Njc4OWFiY2RlZg=="\}\)$''']
+
 GDGS_REVIEWED
 verify_reviewed_config() {
   local fixture="$base/gate-fixture" report="$base/gate-test.json" rc=0
