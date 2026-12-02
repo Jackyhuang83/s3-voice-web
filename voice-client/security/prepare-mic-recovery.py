@@ -112,11 +112,49 @@ async function openVoice() {''')
     # No changes to scheduler, codec, device settings, reasoning, or backend.
     return x
 
+def patch_clock(x):
+    """Apply only to the exact first recovery candidate; retain v1 for rollback."""
+    x=replace(x,'  return ctx + "/" + input;',
+        '  return ctx + "/" + input + "/clock:" + (state.captureClock || "unknown");')
+    x=replace(x,'''    const done = ok=>{
+      clearTimeout(state.captureTimer);''',
+        '''    const before = state.ctx.currentTime;
+    const done = ok=>{
+      if (!ok && !state.cancelled) {
+        const delta = state.ctx.currentTime - before;
+        state.captureClock = Number.isFinite(delta) ? (delta > 0 ? "advancing" : "stalled") : "unknown";
+      }
+      clearTimeout(state.captureTimer);''')
+    x=replace(x,'''async function verifyLocalCapture(state) {
+  if (await ensureAudioRunning(state) && await waitLocalFrame(state)) return true;
+  if (state.cancelled || !await ensureAudioRunning(state)) return false;''',
+        '''// WebKit #263627: running can be reported while currentTime is frozen.
+async function boundedContextCall(state, method) {
+  let timer;
+  try {
+    return await Promise.race([
+      state.ctx[method]().then(()=>!state.cancelled,()=>false),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(false),2000);})
+    ]);
+  } finally { clearTimeout(timer); }
+}
+async function verifyLocalCapture(state) {
+  if (await ensureAudioRunning(state) && await waitLocalFrame(state)) return true;
+  if (state.cancelled || !await ensureAudioRunning(state)) return false;
+  if (state.captureClock === "stalled") {
+    // No socket exists yet; do not interrupt playback or a live request.
+    if (!await boundedContextCall(state,"suspend") || state.cancelled ||
+        state.ctx.state !== "suspended") return false;
+    if (!await boundedContextCall(state,"resume") || state.cancelled ||
+        state.ctx.state !== "running") return false;
+  }''')
+    return x
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--output",type=Path,required=True)
     a=p.parse_args()
-    a.output.write_text(patch(baseline()),encoding="utf8")
+    a.output.write_text(patch_clock(patch(baseline())),encoding="utf8")
     print("P3_MIC_ONE_FILE_CANDIDATE_PASS")
 
 if __name__=="__main__":
