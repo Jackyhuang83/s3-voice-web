@@ -377,6 +377,18 @@ def test_server(p):
     assert [c.get("reasoning_effort") for c in calls] == ["low","high",None,None,"medium"]
     assert all(c["stream"] is True for c in calls)
     assert llm.web_reasoning_modes == ("low","medium","high")
+    # Separately exercise all four modes on an explicitly capable provider.
+    four=provider()
+    four.web_reasoning_modes=("low","medium","high","none")
+    start=len(calls)
+    for effort in four.web_reasoning_modes:
+        list(response(four,"four-mode",[],reasoning_effort=effort))
+        list(functions(four,"four-mode",[],functions=[],reasoning_effort=effort))
+    assert [c.get("reasoning_effort") for c in calls[start:]] == [
+        "low","low","medium","medium","high","high","none","none"]
+    assert all(c["stream"] is True for c in calls[start:])
+    assert llm.web_reasoning_modes == ("low","medium","high")
+    print("VOICE_REASONING_FOUR_MODES_EXPLICIT_CAPABILITY_PASS")
     # Exercise the actual listen handler branch. No ASR/TTS calls on updates.
     update = load_method(p[LISTEN],"handle",{"Dict":dict,"Any":object,"json":json})
     class WS:
@@ -397,6 +409,17 @@ def test_server(p):
         {"type":"listen","state":"reasoning","session_id":"A","ok":True,"effective":"high"},
         {"type":"listen","state":"reasoning","session_id":"A","ok":False,"effective":"high"}]
     assert not b.websocket.messages and not device.websocket.messages
+    # Off is negotiated only on a separately authorized four-mode session.
+    c=SimpleNamespace(session_id="C",websocket=WS(),web_reasoning_authorized=True,
+        web_reasoning_modes=("low","medium","high","none"),web_reasoning_effort="low")
+    async def four_updates():
+        for effort in ("none","medium","high","low"):
+            await update(None,c,{"state":"reasoning","session_id":"C","reasoning_effort":effort})
+    asyncio.run(four_updates())
+    assert [(m["ok"],m["effective"]) for m in c.websocket.messages] == [
+        (True,"none"),(True,"medium"),(True,"high"),(True,"low")]
+    assert a.web_reasoning_effort=="high" and b.web_reasoning_effort=="low"
+    assert not hasattr(device,"web_reasoning_effort")
     # Run the real hello handler with a fake official provider class.
     # Physical clients omit the opt-in and must retain the original hello.
     import types
