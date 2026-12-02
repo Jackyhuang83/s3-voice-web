@@ -296,6 +296,65 @@ jobs:
           set -euo pipefail
           npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
           npm ls --prefix voice-client --depth=0
+
+      - name: Verify guarded unified publisher and native Caddy scoped live reload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B voice-client/security/publish-unified-webui.py --self-test
+          python3 -B - <<'PY'
+          import runpy, tempfile, subprocess, time, urllib.request
+          from pathlib import Path
+          m=runpy.run_path("voice-client/security/publish-unified-webui.py")
+          baseline=b"""{
+              admin off
+              auto_https off
+          }
+          :8080 {
+              # s3-voice-webui-auth:19011
+              # /webui/ws
+              header {
+                  X-Frame-Options DENY
+                  Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+              }
+              respond "fixture"
+          }
+          """
+          # Strip YAML heredoc indentation from the source fixture.
+          import textwrap
+          baseline=textwrap.dedent(baseline.decode()).encode()
+          candidate=m["patch_caddy"](baseline)
+          name="s3voice-ci-unified-caddy"
+          with tempfile.TemporaryDirectory() as td:
+              p=Path(td)/"Caddyfile"
+              p.write_bytes(baseline)
+              try:
+                  subprocess.run(["docker","run","-d","--rm","--name",name,"-p","127.0.0.1::8080","-v",str(p)+":/etc/caddy/Caddyfile:ro","caddy:2.11.7"],check=True,capture_output=True,timeout=120)
+                  port=subprocess.check_output(["docker","port",name,"8080/tcp"],text=True).strip().rsplit(":",1)[1]
+                  def probe(path):
+                      with urllib.request.urlopen("http://127.0.0.1:"+port+path,timeout=3) as r:
+                          return r.headers["X-Frame-Options"],r.headers["Content-Security-Policy"]
+                  def verify(policy):
+                      for _ in range(30):
+                          try:
+                              assert probe("/webui/")==policy
+                              assert probe("/") == ("DENY","default-src 'none'; frame-ancestors 'none'")
+                              assert probe("/webui/app.js") == ("DENY","default-src 'none'; frame-ancestors 'none'")
+                              return
+                          except (AssertionError,OSError):
+                              time.sleep(.4)
+                      raise AssertionError("scoped Caddy reload did not produce required policies")
+                  verify(("DENY","default-src 'none'; frame-ancestors 'none'"))
+                  p.write_bytes(candidate)
+                  subprocess.run(["docker","kill","--signal=USR1",name],check=True,capture_output=True)
+                  verify(("SAMEORIGIN","default-src 'none'; frame-ancestors 'self'"))
+                  p.write_bytes(baseline)
+                  subprocess.run(["docker","kill","--signal=USR1",name],check=True,capture_output=True)
+                  verify(("DENY","default-src 'none'; frame-ancestors 'none'"))
+                  print("UNIFIED_REAL_CADDY_FRAME_ONLY_RELOAD_ROLLBACK_PASS")
+              finally:
+                  subprocess.run(["docker","rm","-f",name],capture_output=True)
+          PY
       - name: Native Open WebUI Voice tab integration (isolated source candidate)
         shell: bash
         run: |
