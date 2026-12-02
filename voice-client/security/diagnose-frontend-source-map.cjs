@@ -20,28 +20,49 @@ function main() {
     const rel = path.relative(base,file);
     return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep).join("/") : null;
   }
+  // SvelteKit copies client output from .svelte-kit/output/client to build.
+  // Source map relative paths still refer to their original output location.
   function sourceInfo(mapFile, source, sourceRoot, embedded, line, column) {
-    if (typeof source!=="string" || /^(?:[a-z]+:|\/)/i.test(source)) return;
-    const rel = inside(root,mapFile);
+    if (typeof source!=="string") return;
+    const rel=inside(root,mapFile);
     if (!rel || !rel.startsWith("build/")) return;
-    const originalMap = path.join(official,rel);
-    const src = path.resolve(path.dirname(originalMap),sourceRoot||"",source);
-    const publicRel = inside(official,src);
-    if (!publicRel || !/^[A-Za-z0-9@_./+-]{1,240}$/.test(publicRel) || !fs.existsSync(src)) return;
-    if (!inside(official,fs.realpathSync(src))) return;
-    let kind="tracked", pkg=null, version=null;
-    if (publicRel.startsWith("node_modules/")) {
-      const segments=publicRel.split("/");
-      const pkgPath=segments[1]?.startsWith("@") ? segments.slice(0,3).join("/") : segments.slice(0,2).join("/");
-      const entry=lock.packages?.[pkgPath];
-      if (!entry || !/^[0-9A-Za-z.+-]{1,48}$/.test(entry.version||"")) return;
-      kind="locked-dependency"; pkg=pkgPath.slice("node_modules/".length); version=entry.version;
-    } else if (!tracked.has(publicRel)) return;
-    const exact=typeof embedded==="string" && fs.readFileSync(src,"utf8")===embedded;
-    const record={kind,source:publicRel,line:Number.isInteger(line)?line:0,
-      column:Number.isInteger(column)?column:0,embeddedSourceIdentical:exact};
-    if(pkg){record.package=pkg;record.version=version;}
-    console.log("GDGS_FRONTEND_PUBLIC_SOURCE="+JSON.stringify(record));
+    const normalized=source.replaceAll("\\","/").replace(/^\0/,"");
+    const options=new Set();
+    for(const base of ["build",".svelte-kit/output/client",".svelte-kit/output/prerendered/pages"]){
+      options.add(path.resolve(path.dirname(path.join(official,base,rel.slice(6))),sourceRoot||"",normalized));
+    }
+    // Resolve Rollup's public virtualized paths against the locked checkout.
+    const n=normalized.lastIndexOf("/node_modules/");
+    if(n>=0) options.add(path.join(official,normalized.slice(n+1)));
+    if(normalized.startsWith("node_modules/")) options.add(path.join(official,normalized));
+    const s=normalized.lastIndexOf("/src/");
+    if(s>=0) options.add(path.join(official,normalized.slice(s+1)));
+    if(normalized.startsWith("src/")) options.add(path.join(official,normalized));
+    let reported=0;
+    for(const src of options){
+      const publicRel=inside(official,src);
+      if (!publicRel || !/^[A-Za-z0-9@_./+-]{1,240}$/.test(publicRel) || !fs.existsSync(src) || !fs.statSync(src).isFile()) continue;
+      if (!inside(official,fs.realpathSync(src))) continue;
+      let kind="tracked", pkg=null, version=null;
+      if (publicRel.startsWith("node_modules/")) {
+        const segments=publicRel.split("/");
+        const pkgPath=segments[1]?.startsWith("@") ? segments.slice(0,3).join("/") : segments.slice(0,2).join("/");
+        const entry=lock.packages?.[pkgPath];
+        if (!entry || !/^[0-9A-Za-z.+-]{1,48}$/.test(entry.version||"")) continue;
+        kind="locked-dependency"; pkg=pkgPath.slice("node_modules/".length); version=entry.version;
+      } else if (!tracked.has(publicRel)) continue;
+      const exact=typeof embedded==="string" && fs.readFileSync(src,"utf8")===embedded;
+      const record={kind,source:publicRel,line:Number.isInteger(line)?line:0,
+        column:Number.isInteger(column)?column:0,embeddedSourceIdentical:exact};
+      if(pkg){record.package=pkg;record.version=version;}
+      console.log("GDGS_FRONTEND_PUBLIC_SOURCE="+JSON.stringify(record));
+      reported++;
+    }
+    if(!reported) console.log("GDGS_FRONTEND_SOURCE_PATH_UNRESOLVED");
+  }
+  // Scanner locations are byte-oriented; JavaScript offsets are UTF-16.
+  function byteColumnToIndex(line,column){
+    return Buffer.from(line,"utf8").subarray(0,Math.max(0,Number(column)-1)).toString("utf8").length;
   }
   const cache = new Map();
   function readMap(file) {
@@ -67,7 +88,7 @@ function main() {
         const {raw,data}=readMap(file);
         // Locate the JSON string containing the hit, without emitting it.
         if (hit.StartLine!==1) continue;
-        const at=Math.max(0,Number(hit.StartColumn)-1);
+        const at=byteColumnToIndex(raw,hit.StartColumn);
         const tokens=/"(?:[^"\\]|\\.)*"/g;
         let token;
         while((token=tokens.exec(raw))){
@@ -75,6 +96,9 @@ function main() {
           if(token.index<=at && token.index+token[0].length>at) {
             const val=JSON.parse(token[0]);
             const indexes=(data.sourcesContent||[]).flatMap((v,i)=>v===val?[i]:[]);
+            const field=val===data.mappings?"mappings":indexes.length?"sourcesContent":
+              (data.names||[]).includes(val)?"names":(data.sources||[]).includes(val)?"sources":"other";
+            console.log("GDGS_FRONTEND_MAP_FIELD="+field);
             for(const i of indexes){
               // Decode a complete string prefix only; no raw values in output.
               let count=0;
@@ -87,14 +111,18 @@ function main() {
         }
       } else {
         const mapFile=file+".map";
-        if (!fs.existsSync(mapFile)) continue;
+        if (!fs.existsSync(mapFile)) {
+          console.log("GDGS_FRONTEND_MAP_MISSING");
+          continue;
+        }
         const {data,trace}=readMap(mapFile);
-        const start=Math.max(0,Number(hit.StartColumn)-1);
-        const end=Math.max(start,Number(hit.EndColumn)-1);
+        const generated=fs.readFileSync(file,"utf8").split("\n")[Number(hit.StartLine)-1]||"";
+        const start=byteColumnToIndex(generated,hit.StartColumn);
+        const end=Math.max(start,byteColumnToIndex(generated,hit.EndColumn));
         const seen=new Set();
         for(const column of [start,Math.floor((start+end)/2),end]){
           const pos=originalPositionFor(trace,{line:Number(hit.StartLine),column});
-          if(!pos.source) continue;
+          if(!pos.source){console.log("GDGS_FRONTEND_MAP_POSITION_UNMAPPED");continue;}
           const id=JSON.stringify(pos);
           if(seen.has(id))continue;
           seen.add(id);
