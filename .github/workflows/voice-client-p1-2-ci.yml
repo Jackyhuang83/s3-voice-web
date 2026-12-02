@@ -736,7 +736,7 @@ jobs:
           retention-days: 14
 
   p3-mic-recovery:
-    if: github.head_ref == 'voice/p3-1-mic-capture-recovery'
+    if: github.head_ref == 'voice/p3-1-mic-capture-recovery' || github.head_ref == 'voice/p3-1-mic-clock-recovery'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
