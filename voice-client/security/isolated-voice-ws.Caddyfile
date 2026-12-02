@@ -1,0 +1,51 @@
+# CI-ONLY synthetic Caddy 2.11.7 route. NEVER insert into live Caddyfile.
+# Official Caddy forward_auth + immutable legacy AuthServer; no custom auth.
+# Both services and upstream are loopback-only, synthetic identities.
+{
+    auto_https off
+    admin off
+}
+
+http://127.0.0.1:@EDGE_PORT@ {
+    log {
+        output discard
+    }
+    @isolated_voice_ws path /voice/ws
+    handle @isolated_voice_ws {
+        route {
+            # First delete every browser-controlled privileged identity header.
+            request_header -Authorization
+            request_header -Device-Id
+            request_header -Client-Id
+            request_header -X-S3-WS-Authorization
+            request_header -X-S3-WS-Device
+            request_header -X-S3-WS-Client
+            request_header -X-S3-Gateway-Secret
+
+            # Legacy unmodified WebUI Auth whitelists EXACT /webui/ws only.
+            # This rewrite happens after the strict external /voice/ws matcher.
+            rewrite * /webui/ws
+            forward_auth 127.0.0.1:@AUTH_PORT@ {
+                uri /internal/ws-auth
+                header_up X-S3-Gateway-Secret @FAKE_GATE_SECRET@
+                copy_headers X-S3-WS-Authorization>Authorization X-S3-WS-Device>Device-Id X-S3-WS-Client>Client-Id
+            }
+
+            # Official reverse_proxy's own rewrite affects only the upstream
+            # clone, avoiding a second shared-request URI rewrite after auth.
+            reverse_proxy 127.0.0.1:@WS_PORT@ {
+                rewrite /xiaozhi/v1/
+                header_up -Cookie
+                header_up -Origin
+                header_up -X-S3-Gateway-Secret
+                header_up -X-S3-WS-Authorization
+                header_up -X-S3-WS-Device
+                header_up -X-S3-WS-Client
+                header_up -X-Forwarded-Uri
+            }
+        }
+    }
+    handle {
+        respond 403
+    }
+}

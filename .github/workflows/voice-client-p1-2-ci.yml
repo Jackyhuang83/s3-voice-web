@@ -1,6 +1,8 @@
 name: Voice P1-2 official XiaoZhi session, native Chrome playback (isolated)
 
 on:
+  # Explicit separate full-frontend candidate; not part of the voice-only release.
+  workflow_dispatch:
   pull_request:
     paths:
       - 'voice-client/**'
@@ -38,16 +40,346 @@ jobs:
           test "$(git hash-object voice-client/vendor/xiaozhi-blocking-queue.js)" = 738a3e75bbb97238ed105e237067398d0ff04578
           test "$(git hash-object voice-client/vendor/XIAOZHI-MIT-LICENSE)" = 579a3d73c800727f6aef79322f126226c2937a49
           echo VOICE_P1_2_EXISTING_SAFETY_BOUNDARY_PASS
+      - name: P2-1 verify pinned official XiaoZhi WS auth against invalid credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/diagnose-existing-webui-login.sh
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src = Path('voice-client/security/diagnose-existing-webui-login.sh').read_text()
+          marker = "python3 -B - <<'PY'\n"
+          assert src.count(marker) == 1
+          script = src.split(marker, 1)[1].rsplit('\nPY', 1)[0]
+          compile(script, 'diagnose-existing-webui-login-embedded', 'exec')
+          assert 'S3_WEBUI_OWNER_SECRET' in script
+          assert '/webui/api/logout' in script
+          assert 'LOGIN_DIAG_VERDICT=' in script
+          assert 'BROWSER_ORIGIN = "https://webvoice.cncloudx.com"' in script
+          print('VOICE_READONLY_LIVE_ROUTE_DIAG_SYNTAX_PASS')
+          PY
+          bash -n voice-client/security/verify-official-ws-auth.sh
+          bash -n voice-client/security/read-only-runtime-auth-inventory.sh
+          bash -n voice-client/security/read-only-deployed-voice-gates.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("voice-client/security/read-only-deployed-voice-gates.sh").read_text()
+          marker="python3 -B - <<'PY'\n"
+          assert marker in s
+          outer=s.split(marker,1)[1].rsplit("\nPY",1)[0]
+          compile(outer,"read-only-audit-outer","exec")
+          inner=outer.split("auth_scan = r'''",1)[1].split("'''",1)[0]
+          compile(inner,"read-only-audit-mounted-auth-scan","exec")
+          assert '"/project/tools/ai/"' in inner
+          assert 'VOICE_DEPLOYED_AUTH_MAIN_FILE' in inner
+          assert 'VOICE_DEPLOYED_AUTH_HELPER_FILE' in inner
+          assert 'VOICE_DEPLOYED_AUTH_STATIC_MARKERS' in inner
+          assert 'ast.parse' in inner
+          assert 'http://127.0.0.1:2019/config/' in outer
+          assert '"-e","HTTP_PROXY="' in outer
+          print("VOICE_P2_1_READONLY_AUDIT_EMBEDDED_PYTHON_COMPILES_PASS")
+          PY
+          bash voice-client/security/read-only-deployed-voice-gates.sh | grep -Fq VOICE_DEPLOYED_READ_ONLY_COMPLETE
+          bash -n voice-client/security/verify-existing-webui-ws-auth.sh
+          bash voice-client/security/verify-existing-webui-ws-auth.sh
+          bash voice-client/security/verify-official-ws-auth.sh
+          bash voice-client/security/read-only-runtime-auth-inventory.sh | grep -Fq VOICE_RUNTIME_READ_ONLY_COMPLETE
+          test -f voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
+          grep -Fq 'PRODUCTION ACCESS BLOCKED' voice-client/security/P2-1-OFFICIAL-WS-AUTH-GATE.md
+          echo VOICE_P2_1_SOURCE_TEST_PASS_RUNTIME_BLOCKED
+      - name: P2-1 structural diff of pinned original vs synthetic changed production Auth
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/compare-live-auth-ast.sh
+          python3 -B - <<'PY'
+          from pathlib import Path
+          compile(Path("voice-client/security/compare-live-auth-ast.py").read_text(),
+                  "voice-client/security/compare-live-auth-ast.py","exec")
+          PY
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base=https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai
+          curl -fsSL --retry 2 --max-time 25 "$base/webui_auth.py" -o "$tmp/webui_auth.py"
+          curl -fsSL --retry 2 --max-time 25 "$base/webui_text.py" -o "$tmp/webui_text.py"
+          test "$(git hash-object "$tmp/webui_auth.py")" = 6fbe982409e3cf1fefc4221304817d8ae7f7762b
+          test "$(git hash-object "$tmp/webui_text.py")" = ab7f73e765a5e1bf667f27c97dbf298d42742ff0
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_HELPER=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DO_GET=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_RESPOND=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DENY=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_WS_DISPATCH_PREFIX=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_READ_CATALOG=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_STATIC_TARGET=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_HELPER_FUNCTION_SET=MATCH "$tmp/unchanged.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=STATIC_EQUIVALENCE_CANDIDATE "$tmp/unchanged.out"
+          python3 - "$tmp" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          src=(root/"webui_auth.py").read_text()
+          old='return self.headers.get("Origin", "") == self.server.cfg.origin'
+          assert src.count(old)==1
+          (root/"altered_auth.py").write_text(src.replace(old,
+            'return self.headers.get("Origin", "") != self.server.cfg.origin'))
+          dispatch='elif self.path == "/internal/ws-auth":'
+          assert src.count(dispatch)==1
+          (root/"altered_dispatch.py").write_text(src.replace(
+            dispatch, 'elif self.path == "/internal/ws-auth" or True:'))
+          txt=(root/"webui_text.py").read_text()
+          (root/"altered_helper.py").write_text(txt+"\nCI_TEST_ONLY_SENTINEL = True\n")
+          read_catalog_check='if not path:'
+          assert txt.count(read_catalog_check) >= 1
+          (root/"altered_catalog.py").write_text(txt.replace(
+            read_catalog_check, 'if path is None:', 1))
+          PY
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/altered_auth.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/altered-auth.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=DIFFERENT "$tmp/altered-auth.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-auth.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/altered_helper.py" \
+            > "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_HELPER=DIFFERENT "$tmp/altered-helper.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-helper.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/altered_dispatch.py" --test-current-helper "$tmp/webui_text.py" \
+            > "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_AST_WS_GATE=MATCH "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_ROUTE_DO_GET=DIFFERENT "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_WS_DISPATCH_PREFIX=DIFFERENT "$tmp/altered-dispatch.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-dispatch.out"
+          python3 -B voice-client/security/compare-live-auth-ast.py \
+            --reference-main "$tmp/webui_auth.py" --reference-helper "$tmp/webui_text.py" \
+            --test-current-main "$tmp/webui_auth.py" --test-current-helper "$tmp/altered_catalog.py" \
+            > "$tmp/altered-catalog.out"
+          grep -Fxq VOICE_AUTH_HELPER_READ_CATALOG=DIFFERENT "$tmp/altered-catalog.out"
+          grep -Fxq VOICE_AUTH_AST_REUSE_DECISION=BLOCKED "$tmp/altered-catalog.out"
+          echo VOICE_P2_1_PINNED_AST_UNCHANGED_AND_MUTATED_FAIL_CLOSED_PASS
+      - name: P2-1 real official Caddy isolated WebSocket pre-101 403 and synthetic 101
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          bash -n voice-client/security/run-isolated-voice-ws-gate.sh
+          bash voice-client/security/run-isolated-voice-ws-gate.sh
+          echo VOICE_P2_1_ISOLATED_CADDY_AUTH_GATE_PASS_LIVE_RUNTIME_UNVERIFIED
+      - name: P2-1 parse opt-in portless sidecar Compose and protect Open WebUI scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          export VOICE_CADDY_IMAGE="caddy@sha256:$(printf '%064d' 0)"
+          export VOICE_STATIC_DIST="/tmp/voice-only-ci-static"
+          export VOICE_FRONT_NETWORK="ci-owned-frontend-only"
+          export VOICE_A03_NETWORK="ci-owned-upstream-only"
+          export VOICE_AUTH_ENV_FILE="/tmp/ci-synthetic-private-secret-only.env"
+          export VOICE_AUTH_UPSTREAM="ci-auth:19011"
+          export VOICE_WS_UPSTREAM="ci-ws:8000"
+          docker compose -f voice-client/security/voice-sidecar.compose.candidate.yml --profile candidate config --no-env-resolution --quiet
+          python3 -B - <<'PY'
+          from pathlib import Path
+          cfg=Path("voice-client/security/voice-sidecar.compose.candidate.yml").read_text()
+          route=Path("voice-client/security/voice-sidecar-candidate.Caddyfile").read_text()
+          assert '${VOICE_FRONT_NETWORK:?' in cfg
+          assert '${VOICE_A03_NETWORK:?' in cfg
+          assert '${VOICE_AUTH_ENV_FILE:?' in cfg
+          assert '${VOICE_AUTH_UPSTREAM:?' in cfg
+          assert '${VOICE_WS_UPSTREAM:?' in cfg
+          assert 'profiles: ["candidate"]' in cfg
+          assert 'restart: "no"' in cfg and 'read_only: true' in cfg
+          assert 'cap_drop: [ALL]' in cfg and 'cap_add: [NET_BIND_SERVICE]' in cfg
+          assert 'ports:' not in cfg and 'network_mode:' not in cfg
+          active='\n'.join(line for line in cfg.splitlines() if not line.lstrip().startswith('#'))
+          assert 'cloudflared' not in active and 'ghcr.io/open-webui' not in active
+          assert './voice-sidecar-candidate.Caddyfile:/etc/caddy/Caddyfile:ro' in cfg
+          assert '${S3_WEBUI_GATE_SECRET}' not in route
+          assert '{' + '$S3_WEBUI_GATE_SECRET}' in route
+          assert 'handle /voice/ws' in route
+          assert 'handle_path /voice/*' in route
+          assert 'handle {' in route and 'respond 403' in route
+          print("VOICE_P2_1_CANDIDATE_OPTIN_PORTLESS_OFFICIAL_CADDY_SCOPE_PASS")
+          PY
+      - name: Prove exact working 2026-11-28 XiaoZhi audio source plus four minimal adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base="https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/webui"
+          for f in audio-ui.mjs audio-opus.mjs audio-worklet.js; do
+            curl -fsSL --retry 2 --max-time 35 "$base/$f" -o "$tmp/$f"
+          done
+          python3 -B voice-client/legacy/verify-upstream-copy.py "$tmp"
+      - name: Reuse existing /webui/ route with only three atomic UI files, no Cloudflare changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B voice-client/security/publish-existing-webui.py --validate-local
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src=Path('voice-client/security/publish-existing-webui.py').read_text()
+          compile(src, 'existing-route-publication', 'exec')
+          assert 'COMMIT = "a955b2fad4fa4cb1876806331cf59bc1229fa472"' in src
+          for term in ('/webui/', '/webui/ws', '/webui/audio-ui.mjs',
+                       'NEW_VOICE_EXISTING_ROUTE_BACKUP_CREATED_PASS',
+                       'NEW_VOICE_EXISTING_ROUTE_ROLLBACK_PASS',
+                       'EXISTING_CONTAINER_IDENTITY_CHANGED',
+                       'EXISTING_AUDIO_OR_AUTH_CHANGED'):
+            assert term in src, term
+          for banned in ('docker restart','docker compose down','docker stop',
+                         'cloudflared tunnel route','/voice/ws','/voice/api/'):
+            assert banned not in src, banned
+          print('NEW_VOICE_EXISTING_CF_TUNNEL_AND_ORIGINAL_WS_REUSE_PASS')
+          PY
+          node --test voice-client/test/reuse-route-ui.test.mjs
+          node --test voice-client/test/reuse-route-audio-queue.test.mjs
+          python3 -B voice-client/security/read-only-first-audio-latency.py --self-test
+          python3 -B voice-client/security/measure-official-llm-edge-first-voice.py --self-test
+          python3 -B voice-client/security/prepare-reasoning-candidate.py --artifact "$RUNNER_TEMP/s3voice-reasoning-candidate.tar.gz"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          s = Path("voice-client/security/measure-official-llm-edge-first-voice.py").read_text()
+          compile(s, "isolated-official-provider-latency", "exec")
+          for required in ('max_retries=0', 'MAX', 'LLM_FIRST_CONTENT_S',
+                           'LLM_FIRST_CLAUSE_S', 'TTS_FULL_SEGMENT_S',
+                           "from core.providers.llm.openai.openai import LLMProvider",
+                           "from core.providers.tts.edge import TTSProvider",
+                           'VOICE_PROFILE_SYNTHETIC_SECURITY_AND_SYNTAX_PASS'):
+              assert required in s, required
+          # Ignore self-test's *negative assertions* when scanning operational code.
+          operational = s.split('def self_test():')[0]
+          for prohibited in ('docker restart', 'docker compose', 'docker stop',
+                             'cloudflared tunnel route', 'open("data/.config.yaml","w")'):
+              assert prohibited not in operational, prohibited
+          print('VOICE_OFFICIAL_PROVIDER_BENCH_NO_PRODUCTION_MUTATION_PASS')
+          PY
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src = Path("voice-client/security/read-only-first-audio-latency.py").read_text()
+          compile(src, "read-only-xiaozhi-latency", "exec")
+          assert 'SERVER = "s3-voice-ai-server"' in src
+          assert '"docker", "logs"' in src
+          assert '"--since", "90m"' in src
+          assert "VOICE_LOG_CONTENT_OR_IDS_EXPOSED=NO" in src
+          for forbidden in ('docker restart', 'docker exec', 'docker cp',
+                            'docker stop', 'docker compose', 'cloudflared'):
+              assert forbidden not in src
+          print('VOICE_LOG_READ_ONLY_NO_CONFIG_OR_SERVICE_MUTATION_PASS')
+          PY
+          python3 -B voice-client/security/publish-audio-queue-fix.py --validate-local
+          python3 -B - <<'PY'
+          from pathlib import Path
+          source = Path("voice-client/security/publish-audio-queue-fix.py").read_text()
+          compile(source, "audio-fifo-publisher", "exec")
+          assert 'OLD_BLOB = "43a19f0a5760633fccfacea4e85d69eef13c7740"' in source
+          assert 'NEW_BLOB = "aa8611b1617c4090f5f41ba10b82a99b3c4e04fe"' in source
+          for term in ("AUDIO_FIFO_ORIGINAL_BACKUP_PASS",
+                       "AUDIO_FIFO_AUTOMATIC_RESTORE_PASS",
+                       "AUDIO_FIFO_CF_CADDY_AUTH_OPUS_UI_DOCKER_UNCHANGED_PASS",
+                       "ORIGINAL_AUDIO_CHANGED_ABORT_WITHOUT_WRITE"):
+              assert term in source, term
+          for banned in ("docker restart", "docker compose down",
+                         "cloudflared tunnel", "caddy reload"):
+              assert banned not in source, banned
+          print("AUDIO_FIFO_GUARDED_ONE_FILE_RELEASE_SOURCE_PASS")
+          PY
       - name: Install SHA512-integrity locked upstream audio libraries
         run: |
           set -euo pipefail
           npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
           npm ls --prefix voice-client --depth=0
+
+      - name: Verify official session adapter and existing WSS authorization gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai/webui_auth.py" -o "$RUNNER_TEMP/original-webui-auth.py"
+          test "$(git hash-object "$RUNNER_TEMP/original-webui-auth.py")" = 6fbe982409e3cf1fefc4221304817d8ae7f7762b
+          python3 -B voice-client/security/publish-unified-login.py self-test --reference "$RUNNER_TEMP/original-webui-auth.py"
+          python3 -B - <<'PY'
+          import runpy, subprocess
+          m=runpy.run_path("voice-client/security/publish-unified-login.py")
+          subprocess.run(["node","--check","-"],input=m["APP"].encode(),check=True)
+          PY
+      - name: Verify guarded unified publisher and native Caddy scoped live reload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B voice-client/security/publish-unified-webui.py --self-test
+          python3 -B - <<'PY'
+          import runpy, tempfile, subprocess, time, urllib.request
+          from pathlib import Path
+          m=runpy.run_path("voice-client/security/publish-unified-webui.py")
+          baseline=b"""{
+              admin off
+              auto_https off
+          }
+          :8080 {
+              # s3-voice-webui-auth:19011
+              # /webui/ws
+              header {
+                  X-Frame-Options DENY
+                  Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+              }
+              respond "fixture"
+          }
+          """
+          # Strip YAML heredoc indentation from the source fixture.
+          import textwrap
+          baseline=textwrap.dedent(baseline.decode()).encode()
+          candidate=m["patch_caddy"](baseline)
+          name="s3voice-ci-unified-caddy"
+          with tempfile.TemporaryDirectory() as td:
+              p=Path(td)/"Caddyfile"
+              p.write_bytes(baseline)
+              try:
+                  subprocess.run(["docker","run","-d","--rm","--name",name,"-p","127.0.0.1::8080","-v",str(p)+":/etc/caddy/Caddyfile:ro","caddy:2.11.7"],check=True,capture_output=True,timeout=120)
+                  port=subprocess.check_output(["docker","port",name,"8080/tcp"],text=True).strip().rsplit(":",1)[1]
+                  def probe(path):
+                      with urllib.request.urlopen("http://127.0.0.1:"+port+path,timeout=3) as r:
+                          return r.headers["X-Frame-Options"],r.headers["Content-Security-Policy"]
+                  def verify(policy):
+                      for _ in range(30):
+                          try:
+                              assert probe("/webui/")==policy
+                              assert probe("/") == ("DENY","default-src 'none'; frame-ancestors 'none'")
+                              assert probe("/webui/app.js") == ("DENY","default-src 'none'; frame-ancestors 'none'")
+                              return
+                          except (AssertionError,OSError):
+                              time.sleep(.4)
+                      raise AssertionError("scoped Caddy reload did not produce required policies")
+                  verify(("DENY","default-src 'none'; frame-ancestors 'none'"))
+                  p.write_bytes(candidate)
+                  subprocess.run(["docker","kill","--signal=USR1",name],check=True,capture_output=True)
+                  verify(("SAMEORIGIN","default-src 'none'; frame-ancestors 'self'"))
+                  p.write_bytes(baseline)
+                  subprocess.run(["docker","kill","--signal=USR1",name],check=True,capture_output=True)
+                  verify(("DENY","default-src 'none'; frame-ancestors 'none'"))
+                  print("UNIFIED_REAL_CADDY_FRAME_ONLY_RELOAD_ROLLBACK_PASS")
+              finally:
+                  subprocess.run(["docker","rm","-f",name],capture_output=True)
+          PY
+      - name: Native Open WebUI Voice tab integration (isolated source candidate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/s3voice-svelte" --ignore-scripts --no-audit --no-fund svelte@5.56.0
+          python3 -B voice-client/security/prepare-unified-webui.py --compiler "$RUNNER_TEMP/s3voice-svelte" --artifact "$RUNNER_TEMP/s3voice-unified-webui.tar.gz"
       - name: Actual WASM/FIR, original queue, multi-turn official XiaoZhi protocol
         run: |
           set -euo pipefail
           cd voice-client
-          node --test test/audio-pipeline.test.mjs test/queue.test.mjs test/turn-reset.test.mjs test/browser-playback.test.mjs test/voice-session.test.mjs
+          node --test test/audio-pipeline.test.mjs test/queue.test.mjs test/turn-reset.test.mjs test/browser-playback.test.mjs test/voice-session.test.mjs test/legacy-auth-client.test.mjs
           echo VOICE_P1_2_NODE_PROTOCOL_AND_REAL_AUDIO_PASS
       - name: Build standalone static page by COPYING original audited modules
         shell: bash
@@ -61,6 +393,21 @@ jobs:
           cp -R voice-client/node_modules/libopus-wasm/dist/generated voice-client/dist/vendor/generated
           cp voice-client/node_modules/@audio/resample-polyphase/polyphase.js voice-client/dist/vendor/resample-polyphase.js
           cp voice-client/test/browser-call-smoke.mjs voice-client/dist/call-smoke.mjs
+          cp voice-client/test/browser-auth-smoke.mjs voice-client/dist/auth-smoke.mjs
+          mkdir -p voice-client/dist/legacy
+          cp voice-client/legacy/audio-ui.mjs voice-client/legacy/audio-opus.mjs \
+             voice-client/legacy/audio-worklet.js voice-client/legacy/bootstrap.mjs \
+             voice-client/legacy/browser-legacy-smoke.mjs voice-client/dist/legacy/
+          cp voice-client/legacy/index.html voice-client/dist/legacy-smoke.html
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('voice-client/dist/legacy-smoke.html')
+          src=p.read_text()
+          original='<script type="module" src="./legacy/bootstrap.mjs"></script>'
+          assert original in src
+          p.write_text(src.replace(original,
+            '<script type="module" src="./legacy/browser-legacy-smoke.mjs"></script>'))
+          PY
           python3 - <<'PY'
           from pathlib import Path
           html=Path('voice-client/dist/index.html').read_text()
@@ -76,6 +423,9 @@ jobs:
           Path('voice-client/dist/call-smoke.html').write_text(html.replace(
               marker,'<script type="module" src="./call-smoke.mjs"></script>').replace(
               '</body>', observer+'</body>'
+          ))
+          Path('voice-client/dist/auth-smoke.html').write_text(html.replace(
+              marker,'<script type="module" src="./auth-smoke.mjs"></script>'
           ))
           PY
           test ! -e voice-client/dist/Dockerfile
@@ -115,6 +465,46 @@ jobs:
             exit 1
           fi
           echo VOICE_P1_2_CHROME_REAL_MEDIA_SYNTHETIC_WSS_PASS
+          timeout 35s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --no-first-run --no-default-browser-check \
+            --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required --virtual-time-budget=12000 \
+            --dump-dom http://127.0.0.1:18763/dist/auth-smoke.html \
+            >/tmp/s3voice-p21-auth-result.html 2>/tmp/s3voice-p21-auth-stderr.log
+          if ! grep -Fq 'VOICE_P2_1_OWNER_LOGIN_UI_FAIL_CLOSED_CHROME_PASS' /tmp/s3voice-p21-auth-result.html; then
+            echo VOICE_P2_1_OWNER_LOGIN_CHROME_GATE_NOT_ACCEPTED
+            grep -Eo 'VOICE_P2_1_OWNER_LOGIN_UI_(FAIL|PENDING|STAGE)[^<]*' /tmp/s3voice-p21-auth-result.html | tail -n 4 || true
+            exit 1
+          fi
+          echo VOICE_P2_1_EXISTING_OWNER_LOGIN_CHROME_GATE_PASS
+          # The historical engine loads /voice/legacy/audio-worklet.js,
+          # exactly like the real candidate under Caddy handle_path /voice/*.
+          ln -sfn dist voice-client/voice
+          curl -fsS http://127.0.0.1:18763/voice/legacy-smoke.html -o /dev/null
+          # Headless --dump-dom may snapshot before asynchronous WASM/import
+          # settles. Retry ONLY the incomplete PENDING snapshot, never a
+          # deterministic FAIL. A PASS still requires all two-turn assertions.
+          for attempt in 1 2 3; do
+            timeout 70s "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+              --no-first-run --no-default-browser-check \
+              --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+              --autoplay-policy=no-user-gesture-required --virtual-time-budget=35000 \
+              --dump-dom http://127.0.0.1:18763/voice/legacy-smoke.html \
+              >/tmp/s3voice-legacy-chrome-result.html 2>/tmp/s3voice-legacy-chrome-stderr.log || true
+            if grep -Fq 'VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS' /tmp/s3voice-legacy-chrome-result.html; then break; fi
+            if grep -Fq 'VOICE_LEGACY_CHROME_FAIL' /tmp/s3voice-legacy-chrome-result.html; then break; fi
+            echo "VOICE_P2_1_HEADLESS_PENDING_RETRY_$attempt"
+            sleep 2
+          done
+          if ! grep -Fq 'VOICE_P2_1_REUSED_20261128_XIAOZHI_CHROME_TWO_TURNS_PASS' /tmp/s3voice-legacy-chrome-result.html; then
+            echo VOICE_P2_1_REUSED_ORIGINAL_XIAOZHI_CHROME_NOT_ACCEPTED
+            grep -Eo 'VOICE_LEGACY_CHROME_(FAIL|PENDING)[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 6 || true
+            grep -Eo 'id="voiceStatus"[^>]*>[^<]*' /tmp/s3voice-legacy-chrome-result.html | tail -n 3 || true
+            grep -E 'Refused to|Failed to|SyntaxError|TypeError|Uncaught|module|404' /tmp/s3voice-legacy-chrome-stderr.log | tail -n 18 || true
+            tail -n 25 /tmp/s3voice-p12-static.log | sed -E 's/(\?[[:graph:]]+)//g' || true
+            exit 1
+          fi
+          echo VOICE_P2_1_ORIGINAL_WORKLET_OPUS_PROTOCOL_REAL_CHROME_PASS
       - name: Ensure tested PR never changes Open WebUI, actual gateways or 4B service
         shell: bash
         run: |
@@ -122,9 +512,181 @@ jobs:
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             git fetch origin "${{ github.base_ref }}"
             git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/voice-p12-files
-            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci)\.yml$' /tmp/voice-p12-files; then
+            if grep -Ev '^voice-client/|^\.github/workflows/(voice-client-audio-ci|voice-client-p1-2-ci|s3-voice-web-boundary)\.yml$|^docs/voice/VOICE-CLIENT-GDGS-ROADMAP\.md$' /tmp/voice-p12-files; then
               echo VOICE_P1_2_FORBIDDEN_PRODUCTION_CHANGE
               exit 1
             fi
           fi
           echo VOICE_P1_2_NO_PRODUCTION_DEPLOY_OR_OPENWEBUI_MUTATION_PASS
+      - name: Package public voice-only static release without CI fixtures or secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="voice-client/voice-only-release"
+          mkdir -p "$root"
+          # Deliver the OLD already-working voice engine by DEFAULT.
+          # Do not accidentally deploy the new P1 replacement UI/audio stack.
+          mkdir -p "$root/legacy" "$root/src"
+          cp voice-client/legacy/index.html "$root/index.html"
+          cp voice-client/style.css "$root/style.css"
+          cp voice-client/src/legacy-auth-client.mjs "$root/src/"
+          cp voice-client/legacy/audio-ui.mjs voice-client/legacy/audio-opus.mjs \
+             voice-client/legacy/audio-worklet.js voice-client/legacy/bootstrap.mjs \
+             "$root/legacy/"
+          cp -R voice-client/dist/vendor "$root/"
+          cp voice-client/vendor/THIRD_PARTY_NOTICES.md "$root/"
+          cp voice-client/vendor/XIAOZHI-MIT-LICENSE "$root/"
+          test -f "$root/vendor/libopus-wasm.js"
+          test -f "$root/vendor/resample-polyphase.js"
+          test -f "$root/legacy/audio-ui.mjs"
+          test -f "$root/legacy/audio-opus.mjs"
+          test -f "$root/legacy/audio-worklet.js"
+          test -f "$root/legacy/bootstrap.mjs"
+          test -f "$root/src/legacy-auth-client.mjs"
+          grep -Fq './legacy/bootstrap.mjs' "$root/index.html"
+          test ! -e "$root/src/main.mjs"
+          test ! -e "$root/src/voice-session.mjs"
+          test ! -e "$root/call-smoke.html"
+          test ! -e "$root/call-smoke.mjs"
+          test ! -e "$root/auth-smoke.html"
+          test ! -e "$root/auth-smoke.mjs"
+          test ! -e "$root/test"
+          ! grep -R -E 'CI_SYNTHETIC_ONLY|CI_FAKE_OTA|S3_WEBUI_GATE_SECRET|\bOwner_Secret\b' "$root" --include='*.html' --include='*.mjs' --include='*.css' || {
+            echo VOICE_P2_1_PUBLIC_RELEASE_HAS_TEST_OR_GATE_MARKER
+            exit 1
+          }
+          (cd "$root"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          test -s "$root/SHA256SUMS"
+          echo VOICE_P2_1_PUBLIC_STATIC_RELEASE_CLEAN_AND_CHECKSUMMED_PASS
+      - name: GDGS mandatory secret gate before any candidate artifact upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash voice-client/security/gdgs-scan.sh --repository
+          for candidate in s3voice-unified-webui s3voice-reasoning-candidate; do
+            mkdir "$RUNNER_TEMP/$candidate-scan"
+            tar -xzf "$RUNNER_TEMP/$candidate.tar.gz" -C "$RUNNER_TEMP/$candidate-scan"
+            if [[ "$candidate" == s3voice-reasoning-candidate ]]; then
+              bash voice-client/security/gdgs-scan.sh --reasoning-directory "$RUNNER_TEMP/$candidate-scan"
+            else
+              bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/$candidate-scan"
+            fi
+          done
+          bash voice-client/security/gdgs-scan.sh --directory voice-client/voice-only-release
+      - name: Retain unified UI candidate (not a production release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-unified-webui
+          path: ${{ runner.temp }}/s3voice-unified-webui.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve reviewed reasoning overlay (candidate, not release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-reasoning-candidate
+          path: ${{ runner.temp }}/s3voice-reasoning-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload verified isolated public static release candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-voice-p2-1-public-static-${{ github.sha }}
+          path: voice-client/voice-only-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  unified-openwebui-full-build:
+    # Keep the full build and its own Gitleaks gate intact. No full frontend
+    # artifact is produced by the minimal voice-only PR/push workflow.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: GDGS secret gate before full frontend candidate build
+        run: bash voice-client/security/gdgs-scan.sh --repository
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build source-pinned overlay without modifying stable voice assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/s3voice-svelte" --ignore-scripts --no-audit --no-fund svelte@5.56.0
+          python3 -B voice-client/security/prepare-unified-webui.py --compiler "$RUNNER_TEMP/s3voice-svelte" --artifact "$RUNNER_TEMP/unified-source.tar.gz"
+          mkdir "$RUNNER_TEMP/unified-source"
+          tar -xzf "$RUNNER_TEMP/unified-source.tar.gz" -C "$RUNNER_TEMP/unified-source"
+      - name: Checkout exact official Open WebUI release
+        uses: actions/checkout@v4
+        with:
+          repository: open-webui/open-webui
+          ref: 926f826eaef6179c092a936eede6c7363e425975
+          path: official-openwebui
+          persist-credentials: false
+      - name: Verify official source and apply only reviewed UI overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          source=Path(os.environ['RUNNER_TEMP'])/'unified-source'
+          root=Path('official-openwebui')
+          m=json.loads((source/'manifest.json').read_text())
+          assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()==m['openwebui_commit']
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          for p,sha in m['original_openwebui_blobs'].items():
+              dest=root/p
+              data=(source/'openwebui'/p).read_bytes()
+              assert blob(dest.read_bytes())==sha
+              assert blob(data)==m['candidate_blobs']['openwebui/'+p]
+              dest.write_bytes(data)
+          changes=subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).splitlines()
+          assert set(changes)==set(m['original_openwebui_blobs'])
+          assert json.loads((root/'package.json').read_text())['version']=='0.13.5'
+          print('UNIFIED_FULL_BUILD_OFFICIAL_SOURCE_PIN_PASS')
+          PY
+      - name: Build full official frontend using upstream locked dependency recipe
+        working-directory: official-openwebui
+        shell: bash
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+          CYPRESS_INSTALL_BINARY: '0'
+          APP_BUILD_CHANNEL: s3voice-unified
+          APP_BUILD_HASH: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npm ci --force --no-audit --no-fund
+          npm run build
+          test -s build/index.html
+          test -d build/_app/immutable
+          grep -R -l -F 'S3-Voice 连续语音' build/_app/immutable --include='*.js' > "$RUNNER_TEMP/unified-chunks"
+          test -s "$RUNNER_TEMP/unified-chunks"
+          echo UNIFIED_FULL_OFFICIAL_FRONTEND_BUILD_PASS
+      - name: Package static frontend with file integrity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/unified-frontend"
+          mkdir "$root"
+          # The official runtime backend, database, models and secrets are not copied.
+          cp -a official-openwebui/build "$root/build"
+          cp -a "$RUNNER_TEMP/unified-source/voice" "$root/voice"
+          cp "$RUNNER_TEMP/unified-source/manifest.json" "$root/source-manifest.json"
+          (cd "$root"; find build voice -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd "$root"; sha256sum -c --quiet SHA256SUMS)
+          tar -czf "$RUNNER_TEMP/unified-frontend.tar.gz" -C "$root" build voice source-manifest.json SHA256SUMS
+          sha256sum "$RUNNER_TEMP/unified-frontend.tar.gz"
+          echo UNIFIED_FULL_STATIC_BUNDLE_PASS
+      - name: GDGS scan exact packaged frontend before artifact upload
+        run: bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/unified-frontend"
+      - name: Upload full frontend candidate (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-unified-full-frontend
+          path: ${{ runner.temp }}/unified-frontend.tar.gz
+          if-no-files-found: error
+          retention-days: 14

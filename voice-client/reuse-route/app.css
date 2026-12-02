@@ -1,0 +1,38 @@
+*{box-sizing:border-box}
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;color:#18212e;background:#f7fafc;font-synthesis:none}
+body{margin:0;min-height:100vh}
+[hidden]{display:none!important}
+.shell{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;max-width:840px;margin:auto}
+.top{display:flex;align-items:center;justify-content:space-between;padding:22px 24px;gap:12px}
+.back{font-size:14px;font-weight:600;color:#53667c;text-decoration:none}
+.back:hover,.back:focus-visible{text-decoration:underline}
+.brand{font-size:14px;color:#233849}
+.main{flex:1;display:flex;flex-direction:column;align-items:stretch;gap:22px;padding:14px 22px 30px}
+.intro{text-align:center;padding:34px 0 12px}
+.orb{width:86px;height:86px;border-radius:50%;display:grid;place-items:center;margin:0 auto 22px;color:white;background:linear-gradient(145deg,#0b8a89,#0e5d88);box-shadow:0 16px 38px #116d8830}
+.orb svg{width:35px;height:35px}
+h1{font-size:28px;letter-spacing:-.6px;margin:0 0 13px}
+.intro p{font-size:14px;color:#65778a;line-height:1.65;margin:6px}
+.compatibility{font-size:12px!important;color:#8b97a3!important}
+.owner-auth{width:min(100%,460px);margin:0 auto;padding:24px;border:1px solid #dbe8ee;border-radius:18px;background:#fff}
+.owner-auth h2{font-size:18px;margin:0 0 8px}
+.owner-auth p{font-size:13px;color:#62758a;line-height:1.6}
+.owner-auth form{display:flex;flex-direction:column;gap:12px;margin-top:18px}
+.owner-auth label{font-size:13px;font-weight:650}
+.owner-auth input{border:1px solid #b9cbd5;border-radius:10px;padding:13px 14px;font-size:16px}
+button{appearance:none;border:0;border-radius:15px;padding:16px 25px;min-width:220px;background:#147989;color:#fff;font-weight:750;font-size:16px;cursor:pointer}
+button:hover{background:#0a6472}
+button:disabled{opacity:.55;cursor:progress}
+button[aria-pressed="true"]{background:#ae454f}
+button:focus-visible,.back:focus-visible,input:focus-visible{outline:3px solid #4c9ed2;outline-offset:3px}
+.owner-auth button{min-width:0}
+.error{color:#ad2c3f!important;min-height:20px}
+.owner-session{width:min(100%,540px);margin:0 auto;padding:12px 15px;border-radius:12px;background:#e7f4ef;display:flex;justify-content:space-between;gap:15px;align-items:center;font-size:13px;color:#276457}
+.owner-session button{min-width:0;border-radius:9px;padding:10px 14px;font-size:12px;background:#43767b}
+.legacy-call{width:min(100%,540px);margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:20px;padding:22px 12px;text-align:center}
+#voiceStatus{font-size:15px;line-height:1.7;color:#446477;min-height:44px}
+#voiceMetrics{font-size:12px;color:#60788a;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+#voiceButton{width:min(100%,370px)}
+.legacy-note,.footer{font-size:12px;color:#8a99a7;line-height:1.6;text-align:center}
+.footer{padding:12px 15px max(30px,env(safe-area-inset-bottom))}
+@media(max-width:560px){.top{padding:18px}.main{padding:3px 16px 16px;gap:13px}.intro{padding:20px 0 5px}.orb{width:68px;height:68px;margin-bottom:15px}.orb svg{width:28px}h1{font-size:24px}.owner-auth{padding:18px}.legacy-call{padding:12px 4px}button{width:100%}}

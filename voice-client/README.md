@@ -35,3 +35,42 @@ License/attribution: see [THIRD_PARTY_NOTICES](vendor/THIRD_PARTY_NOTICES.md) an
 CI uses the actual locked `libopus-wasm@0.4.1` + `@audio/resample-polyphase@1.1.1` and unmodified upstream FIFO queue, validates real PCM/Opus regression, and runs multiple protocol-only simulated turns with native session-disconnect/timeout/abort/backpressure checks. P1-1 continues to exercise **real Chrome getUserMedia + AudioWorklet** with a synthetic OS microphone. Separately, P1-2 headless Chrome injects deterministic synthetic PCM **only into the UI protocol test**, with a mock XiaoZhi WS peer; it exercises real browser AudioContext/AudioBufferSourceNode scheduling and real libopus-wasm packets and PCM decoding. Because GitHub headless Chrome has no actual speaker, its **speaker-onended callback is test-simulated** after scheduling; the independent Node unit tests verify it never resumes listening until all onended callbacks complete. **This is not proof of physically audible speaker playback**; P3 remains blocked until real Chrome audio acceptance. Combining these into one browser test was affected by asynchronous virtual-time permissions and gave nondeterministic false negatives. It does not authenticate against XiaoZhi or touch VPS.
 
 **P2 blocker:** the historical OTA wrong-device-ID HTTP 200 security issue must not be bypassed; the /voice/ws route must reject unauthenticated, wrong device or cross-session traffic before a single live audio packet is exposed. **P3 blocker:** final Chrome iPhone continuous voice ≥10 minutes plus original left STT/normal chat regression, Safari optional fallback.
+
+
+## P2-1 — Reuse existing owner login (isolated CI, NOT deployed)
+
+The P2-1 candidate now uses **only** the original `s3-voice-webui-auth` owner
+session, not any new authentication backend:
+
+- Caddy aliases `/voice/api/session`, `/voice/api/login`, `/voice/api/logout`
+  to the existing `/webui/api/*` endpoints. Original Auth performs the
+  password check, same-Origin enforcement, Secure HttpOnly cookie issue and
+  revocation; the browser never reads or stores the Cookie.
+- `src/legacy-auth-client.mjs` only makes same-origin fetch calls with
+  credentials, redirects forbidden, no URL keys and no localStorage.
+  The password field is cleared after submit; no voice capture starts unless
+  the session endpoint confirms an active **legacy** cookie. Logout stops the
+  microphone before revoking the old session.
+- This is a **separate existing owner login**, not automatic SSO with the
+  Open WebUI `token`/`owui-session` cookies. If accepting a second login is
+  unacceptable, a *mature approved identity solution* is needed; do not
+  implement one from scratch or weaken the existing authorization.
+- The real-Caddy synthetic CI verifies bad Origin, bad password, successful
+  login + Cookie, /session, WS 101 with fake XiaoZhi hello, logout and 403.
+  Headless Chrome separately tests the login form and microphone gating
+  with a synthetic owner session; it does not prove live Cloudflare policies,
+  actual playback, family identities or physically audible sound.
+- Exact same `security/voice-sidecar-candidate.Caddyfile` runs in CI and
+  is referenced by the optional, host-portless Compose sidecar. All actual
+  networks, secret sources and upstream DNS require **explicit operator-
+  verified** variables to make a candidate start; no guessed production
+  topology, automatic Tunnel change or open new public port.
+- CI emits a checksum-manifested public static bundle only; CI smoke pages,
+  test credentials and all server-side keys are omitted. See
+  `security/P2-1-CANDIDATE-ACCEPTANCE.md` for the one-time release and
+  complete rollback gate.
+
+**P2 production remains BLOCKED** pending actual Cloudflare Access
+`/voice/*` coverage and ingress verification, authenticated browser WSS,
+real XiaoZhi audio and acceptance of the separate legacy owner login. Keep
+Open WebUI text/image/search/left STT, A03/A04 and physical ESP32-4B intact.

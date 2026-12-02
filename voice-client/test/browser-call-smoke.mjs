@@ -95,7 +95,16 @@ const syntheticMicrophoneFactory=async({onPcm})=>{
   };
 };
 const {mountVoiceUI}=await import('./src/voice-ui.mjs');
-mountVoiceUI({microphoneFactory:syntheticMicrophoneFactory});
+mountVoiceUI({
+  microphoneFactory: syntheticMicrophoneFactory,
+  // CI never reaches real login/Access. It tests synthetic voice session only;
+  // separate Caddy tests exercise the REAL pinned AuthHandler.
+  authClient: {
+    session: async () => true,
+    login: async () => true,
+    logout: async () => true
+  }
+});
 
 // Wait for actual native AudioContext + XiaoZhi HELLO before checking voice
 // turns. Avoid timing-sensitive OS permission dialogs in this protocol test.
@@ -107,6 +116,7 @@ const until = predicate => new Promise(resolve => {
   observer.observe(document.body, {subtree:true,attributes:true,childList:true,characterData:true});
 });
 const btn=document.getElementById('callToggle');
+await until(()=>btn.disabled===false && document.getElementById('ownerAuthPanel').hidden);
 btn.click();
 await until(()=>document.documentElement.dataset.phase==='listening');
 await until(()=>rounds===2 &&

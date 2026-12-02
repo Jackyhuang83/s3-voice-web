@@ -49,9 +49,194 @@ Chrome（桌面/iPhone）
 - 数据边界：语音会话与 Open WebUI 历史**暂不共享**，不发明一个两端数据同步协议。
 - 回滚：只停/撤新语音页面和新路由，旧主站镜像、数据卷、身份/访问设置、旧回退入口完全不变。
 
-## 4. 当前量化进度及下一个任务
+## 4. 当前量化进度及下一个任务（2026-11-30）
 
-这是新增专项，计分独立于 Open WebUI 既有 80% 总体基线。新专项 P0=0/15、P1=0/35、P2=0/30、P3=0/20，总计 **0/100**，即使已完成历史源码阅读也不预先授分。**仅当 PR 的源码证据、CI、适用功能门槛、合并全部达成**才能计权重；真机验收只在 P3-2 记为已完成。
+本路线图的八个 PR 权重与依赖仍然有效；以下为与 GitHub 已交付证据一致的更新。源码审计、GitHub CI、真实 VPS 受保护连通性、Chrome 真机音频验收分开计算，**不因 CI 绿而提前领取 P2 生产门禁权重**。
 
-- 当前 PR：P0-1（路线图及基线审计）
-- 下一任务：P0-2（官方与开源成熟模块逐项复用审计）
+| 阶段 | 已完成 PR / 权重 | 未完成 PR / 权重 | 阶段完成率 |
+|---|---|---|---:|
+| P0 成熟方案审计 (15) | P0-1 #20 (8/8), P0-2 #21 (7/7) | 无 | **100%** |
+| P1 独立 Chrome 语音客户端 (35) | P1-1 #22 (18/18), P1-2 #23 (17/17) | 无 | **100%** |
+| P2 Auth 与隔离接入 (30) | 无 | **P2-1 #24 Draft (0/15)**, P2-2 (0/15) | **0%** |
+| P3 稳定与发布 (20) | 无 | P3-1 (0/10), P3-2 (0/10) | **0%** |
+| **整体 (100)** | **50/100** | **50/100** | **50%** |
+
+当前 PR：**#24 Draft，继续进行同 PR 内的集成配置与 CI 修复，不能合并或公布生产启用**。
+
+在真实 VPS 只读检查中，已证实原 Auth 的 `ws_auth`、Cookie/Origin、登录/注销、会话常量以及 `/internal/ws-auth` 派发前缀与固定历史源码的 AST 结构一致；其普通 GET 路由与 UI/helper 不同。已冻结继续追究不相干的 UI 源码差异，不更新或覆盖生产 Auth。
+
+本阶段已准备官方 Caddy `voice-client/security/voice-sidecar-candidate.Caddyfile` 与 `voice-sidecar.compose.candidate.yml`，只映射 `/voice/` 与 `/voice/ws`，Opt-in profile，无主机端口；配置全部以 Caddy 内置功能 + 已有 Auth/XiaoZhi 复用，无新增认证服务或 Tunnel。参考 `voice-client/security/P2-1-CANDIDATE-ACCEPTANCE.md` 中的可回退上线门禁。即使合成 Caddy 101/403 全绿，仍**不能**证明 Open WebUI 登录 Cookie 等于旧 Auth 会话、Cloudflare Access 精确覆盖、生产 WS 101/403、真实 XiaoZhi hello 和 iPhone 10 分钟实机音频。
+
+下一项任务：在不要求用户继续重复执行诊断脚本的前提下，集中完成隔离候选自动化、版本锁定与生产回退审查；未具备只读 Cloudflare Access 范围与实际登录兼容性证据时，P2-1 保持 BLOCKED。最后仅在有充分证据、可逆性和明确保护范围时进行一次统一的正式验收。
+
+## 5. V2 纠偏：旧版已验证连续语音源码优先
+
+**重大计划调整先于代码（2026-11-30，用户要求立即复用旧版）。**
+V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不继续在它们上面开发另一套语音栈；P2-1 #24 **本 PR 内收敛**，取消对全量旧 WebUI helper/AST 的重复研究。项目阶段、数量、依赖、权重和验收不变；唯一变更是 **P2-1 的交付实现与 P2-2 的部署顺序**：
+
+| 工作 | 成熟复用 | 允许的最薄适配 | 严禁改动 | 验收 |
+|---|---|---|---|---|
+| P2-1 PR #24（15 点） | 精确复用 `s3-voice-4b-proxy@fba9f4a` 的 `webui/audio-ui.mjs`、`audio-opus.mjs`、`audio-worklet.js`，原版已工作过 | **只修改静态目录、ESM 库进口、旧 WSS 路径与必要的原有会话入口**；简化为独立语音页面，不移植旧自研文字/搜索 | 不开发新的录音/编解码/播放器/WS 协议，不重写旧 `audio-ui` 的消息处理；不改现有 Auth | 旧来源 SHA 校验和适配 diff 白名单、Chrome WebAudio/真实 Opus/WS 合成闭环、原有 Auth 101/403、独立发布包通过，真实生产 Access 门禁未过不计点 |
+| P2-2（15 点） | 现有 Caddy + Auth + Tunnel + xiaozhi-server | 只启用新路径并按需复用旧 owner 登录 | 不重启主 Open WebUI / A03 / A04 / 4B，不建第二条 Tunnel | 原始服务 ID 不变，Cloudflare Access 覆盖实际 `/voice/*`，真实登录/WS hello、可回滚 |
+| P3-1（10 点） | 旧版中已有尾音/缓冲控制和 P1 官方 CI 音频组件 | 仅自动验证可回归与真实延迟 | 不再为历史上已工作的流程重新定义需求 | ≥20 轮合成和故障回放，浏览器/音频源清理正确 |
+| P3-2（10 点） | Chrome 实际测试及现有 Open WebUI 回归 | 必要的兼容修补 | 不影响原有文字/图片/搜索/左侧 STT | 真实 Chrome ≥10 分钟无死锁，原网站不回归 |
+
+**最短可立即使用路径（在生产尚未更新前）**：历史旧版前端在 `/webui/` 与 `/webui/ws`；若现有 Access/Tunnel 仍保留此路由，用户可以直接访问 `https://webvoice.cncloudx.com/webui/` 使用它，**不必等待新客户端**。是否仍在线、认证是否允许、音频实际可用均未经实时验证，绝不可声明已恢复。任何生产新路由只能在授权访问当前 Cloudflare + VPS 真实配置并通过 fail-closed 门禁后启用。
+
+**证据分级**：旧版 Git 源码已定位并可复制；历史语音实测曾成功，但未证明当前生产可用或无断音。P2-1 源码+CI、Cloudflare 授权、生产 WS、真人语音分别独立记账，仍保持 P0 100%、P1 100%、P2 0%、P3 0%、专项整体 50%；PR #24 Draft、绝不因代码通过提前合并。
+
+
+## 6. 2026-11-30 生产实机验收：原有 /webui/ 连续语音两轮成功；停止替换
+
+**证据来源：用户按照旧版入口测试步骤，明确反馈两轮连续语音正常；本次反馈未单独复述浏览器或设备型号：**
+> 旧版 /webui/ 可以进入，连续两轮语音都正常。
+
+**确认通过（真实生产 + 人工验证，非 CI 模拟）：**
+- 已可通过既有 `https://webvoice.cncloudx.com/webui/` 进入原有页面。
+- 用户连续完成两轮正常语音交互。由此确证这条现有公网入口、浏览器麦克风和实际 XiaoZhi 语音路径至少完成两轮往返。
+- 用户并未报告这两轮出现断音或必须重复点击麦克风。
+
+**未确认，不得推论：**
+- 10 分钟以上连续会话、断网/后台恢复、TTS 尾音、长时间资源稳定性尚未实测。
+- 具体 Cloudflare Access 策略是否按新 `/voice/*` 路径覆盖、用户生产各容器版本/身份 ID 是否完全一致，并未核实。
+- 本次成功是**现有生产 /webui/**；不是 Draft PR #24 的新 `/voice/`，不算新路线的 P2/P3 验收。
+
+**纠偏后的执行决定（GDGS 范围变更）：**
+1. **现有 `/webui/` 是立即可用且实测两轮正常的稳定版连续语音入口。** 从此优先维护现有实现，禁止为已能实现的功能重新部署平行新客户端或新 WSS 路由。
+2. **PR #24 保留 Draft/暂停合并与上线。** 此前恢复的历史源码、离线 Chrome 回归和隔离 Caddy 候选保留为仅供回归/未来回退的证据，不触碰当前生产；不用为了既有语音能力而新建 `/voice/`。
+3. 下一步只做**一次真实连续 >=10 分钟验收**：旧 `/webui/` 不重复按麦克风、在完整 AI 语音播报后自然继续说话；记录是否断音、卡住、不再监听、WS 断开。再一并确认现有 Open WebUI 文字、图片、搜索、左侧 STT 正常（如近期已验证可按现有证据引用，避免重复操作）。
+4. 如果真实 10 分钟测试通过，停止当前替代客户端生产开发；如失败，仅针对发生的真实问题，先复用**现有生产旧代码**定位修复，而不是再次重写整套语音栈。生产修改必须可逆并有验证，不自动合并 Draft。
+5. **既定新 /voice 专项权重不挪用**：P0 15/15，P1 35/35，P2 0/30，P3 0/20，总计 50/100，是*暂停的替代方案*进度。现有 /webui/ 基线另记“真实连续两轮 PASS / 10 分钟待验收”，禁止用上述 50% 表示现有生产只能用一半。
+
+**当前 PR：#24 Draft，冻结替代部署；下一任务：现有稳定入口的一次性 10 分钟真实连续语音验收（不要求重复运行 SSH 或 AST 诊断）。**
+
+
+## 7. 用户新指令：立即测试 NEW /voice/（2026-11-30）
+
+用户明确要求：**“旧版你老是测啥啊，开始新版测试吧”**。因此纠正第 6 节的“暂停替代方案”临时决定，重新启用 PR #24 的 **新版隔离发布验证**；第 6 节旧版两轮 PASS 仅用于保留稳定回退基线，不得拿旧版验证冒充新版通过。
+
+具体顺序：
+1. P2-1（#24，15 点）：已验证的旧语音音频模块作为**新版 /voice/ 页面**的引擎，复用现有 Auth 和 XiaoZhi。保持原本 3/3 CI 绿、代码指纹、浏览器合成两轮通过。
+2. P2-2（15 点）：**本 PR #24 内新增可复现的 staging/preflight 脚本（只读生产服务、受控新 Sidecar，无主机端口，旧服务不停机），并为同一次上线提供严格 fail-closed Access/路由门禁、候选 URL、回滚。** 上线后的生产 Access / WSS 需单独验证，未通过不发生产完成声明；阶段 P2-2 的实现变更按规划在 PR #25 收口，不新开无意义 PR。
+3. P3（20 点）：仅对**新版 /voice/** 做 Chrome 实机连续语音和旧版/Open WebUI 不回归验收；旧版作为回退，不重复要求用户再测试旧版两轮。
+
+当前源码 CI 仍可作为新版预验；没有 VPS SSH / Cloudflare 管理工具，不能伪称当前 `https://webvoice.cncloudx.com/voice/` 已发布。CI 证实与真实 Access 会话、生产 WSS hello/audio、真人语音分开记账。
+
+阶段权重不调整：P0 15/15、P1 35/35、P2 0/30、P3 0/20，**整体 50/100**（替代方案），生产发布仍 BLOCKED。
+
+## 8. 用户确认复用现有 /webui/ 入口（无需 CF 变更）
+
+2026-12-01 用户明确要求复用旧版正在使用的 CF/Access/域名/URL，旧版自研页面不再使用。最终以同一个 /webui/ 页面替换为新版语音专用 UI，保留原来的 /webui/ws 和 /webui/api/*，不建 /voice/ 路由、不动 Tunnel。
+
+**源码证据：**原有 Caddy 和 webui_text.static_target 是严格路径白名单，只允许 /webui/、/webui/app.js、/webui/app.css、原有音频 JS/vendor、/webui/api/*、/webui/ws 等；新建 /webui/legacy/* 会返回 403。原有 Auth 容器把 /opt/s3-voice-webui/src 只读挂在 /project，已存在经过验证的 webui_v3_publish.py 三静态文件原子发布/本地备份流程。旧版 audio-ui.mjs 已有声音交互，无须替换。
+
+| PR | 交付 | 权重 | 验收 |
+|---|---|---:|---|
+| P2-1 #24（保持本 PR） | 新版三静态文件 index.html、app.js、app.css，沿用原 audio-ui.mjs/opus/worklet，严格后备与原子回滚脚本 | 15 | 旧静态白名单证据、登录/会话 DOM、Chrome 模拟、备份发布脚本源审、CI |
+| P2-2 #25（不提前拆分） | 实际 VPS 受控部署至原 /webui/ 并实时验证 | 15 | Auth/ws 响应、现有容器 ID 不变、无 CF 改动、可回退 |
+| P3-1、P3-2 | 真实连续 10 分钟音频与官方 Open WebUI 回归 | 各 10 | 新页面可对话，无断音，文字/图片/搜索/STT 不回归 |
+
+本项目仍按 P0 15%、P1 35%、P2 30%、P3 20% 合计 100%，总完成 50%。P2 源码和 CI 通过不等于生产通过。保护旧三个网页文件备份，严禁改生产 webui_auth.py、webui_text.py、audio-ui.mjs、audio-opus.mjs、audio-worklet.js、Caddy、Tunnel、4B、xiaozhi-server、官方 Open WebUI 根路径。
+
+本节取代第 6 节的暂停决定与第 7 节的新增 CF 路由方向；历史 /voice/ Sidecar 候选不作为本次发布手段。
+
+
+## 9. 2026-12-01 音频队列修复与首帧延迟专项（不改变 8 PR／阶段权重）
+
+**用户实际验收证据**：iPhone Chrome 新版 `/webui/` 登录成功；XiaoZhi 连续语音成功；此前的 `音频队列过长，已停止` 在经严格 SHA 校验、单文件备份、原子发布的 FIFO 修复后不再阻止本次实测连续聊天。当前首帧等待仍高：浏览器上一轮 `TTS 首帧 20.9s`，VPS 既有日志中模型请求至第一段语音准备 `n=3, 13.0s/12.2s/20.7s`（中位数 13.0s）。**这不是逐轮时钟同步，也不是证明 EdgeTTS 单独用了 20s**。
+
+**成熟方案复用核查**：官方 XiaoZhi `v0.9.8` 的 `core/providers/llm/openai/openai.py` 已使用 Chat Completions `stream=True`；`core/connection.py::chat` 将响应块送给 TTS；官方 `core/providers/tts/edge.py` 的 `text_to_speak(..., None)` 会完成首句音频收集后返回。官方同版含有 `performance_tester/performance_tester_llm.py` 和 `performance_tester_tts.py`，但默认会并发测试多个提示和供应商，不适合直接在既有生产服务器原样运行。**使用官方 LLMProvider、Edge TTSProvider 的最薄测量适配，不实现另一套 LLM/TTS/ASR、协议或播放队列。**
+
+**新增 PR #24 内专项检查，保持现有依赖、数量和权重不变**：
+
+1. `read-only-first-audio-latency.py`：既有 Docker 日志只读聚合，已获 VPS 实测。输出无语音内容、Key、设备标识。
+2. `measure-official-llm-edge-first-voice.py --audit`：仅打开容器内 YAML，确认选用组件、流式代码路径、首句 TTS 实现，不进行网络请求或容器重启。
+3. `--measure`：**用户明确运行此模式才允许**使用同一运行中容器的官方 Provider 做一次极短模型请求（可能产生费用）与一次 Edge TTS 短句生成，输出模型首段文字/首句标点时间以及 TTS 整句完成时间，不打印内容、供应商模型名或密钥；严格仅供定位，**不能把短句测试当作长对话生产性能**。
+4. 根据实际测量选择一个成熟组件选项并做隔离基准、回退与生产验收：模型首有效内容慢优先核查真实流式/思考设置；TTS 短句慢优先调研官方兼容的成熟流式 TTS，而不是盲目更改 `tts_audio_send_delay` 或浏览器缓冲。
+
+**验收门槛**：安全/源码验证 → CI 假 Provider 与原有真实 Chrome 回归 → 真实受控样本 → 可逆单项变更 → iPhone 连续聊天实际首帧性能对比；首帧目标 <5 秒仅作为优化目标，未经采样达标不宣布通过。不改现有 Open WebUI 正式服务、4B 固件、Cloudflare、Caddy、原有登录和已稳定的 FIFO；没有实时 VPS 接入时不能宣称服务已优化。
+
+**阶段进度**：P0 = 15/15（100%）、P1 = 35/35（100%）、P2 = 0/30（0%，既定安全验收口径未更改）、P3 = 0/20（0%，10 分钟和低延迟完整验收未达），总体 50/100（50%）。本次音频功能真实通过与首帧性能尚未达标分别记录，PR #24 保留 Draft。
+
+
+## 10. 2026-12-02 低推理模式官方复用与隔离 A/B 门禁
+
+**已有真实证据**：原始 SDK 事件在第 2.040s 到达，首个可播报文本直到第 21.252s（相差 19.212s），推理字段事件 0、`<think>` 标记 NO。不能据此断定没有隐式推理，也不能确认任何第三方代理已经尊重禁思考参数。LLM 第一可见文本 19.428s，EdgeTTS 整句短样本 2.305s；优先优化模型 TTFT。
+
+**官方源码优先**：
+- 固定的 XiaoZhi 上游发布版 `v0.9.8`：`main/xiaozhi-server/core/providers/llm/openai/openai.py` 使用 `stream=True`，`_apply_thinking_disabled` 只为命中已知上游域名的请求注入参数；**无法直接从 YAML 对任意 OpenAI 兼容代理通用关闭推理**。
+- 官方仓库最新主分支的同一 `openai.py` 已支持实例级 `thinking` (`off/low/medium/high`) 及 `chat_template_kwargs`，属于现成成熟功能，后续评估官方版本升级/配置复用；但这不是对现有生产固定 Docker 摘要所支持能力的证明。其 `thinking: off` 使用 `extra_body.thinking.type=disabled`，并非各 OpenAI/兼容模型的统一协议，**不能直接当作通用修复**。
+- 官方模型 API 文档：OpenAI Chat Completions `reasoning_effort=low` 的适用性由具体模型决定，部分新模型明确不支持 `none`；阿里云 Qwen3.6/3.7/3.8 部分混合推理模型通过 `extra_body={"enable_thinking":false}` 关闭；DeepSeek 官方有其 `extra_body={"thinking":{"type":"disabled"}}` 格式。来源分别为 https://developers.openai.com/api/docs/guides/reasoning 、 https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions 、 https://api-docs.deepseek.com/guides/thinking_mode/ 。**仅特定官方型号的精确 ID 白名单可进行隔离请求测试**。
+
+**PR #24 同 PR 内增补**：现有 `measure-official-llm-edge-first-voice.py --compare-low`。读取运行容器内本地原生 YAML，仅对文档支持的精确型号测试，绝不显示私有模型 ID/地址/API Key、正文或推理；未识别型号时零 API 调用返回 BLOCKED；已由当前固定 XiaoZhi 版本自动应用同等禁思考规则的官方直连地址返回 ALREADY_APPLIED。其余最多两次小规模官方 SDK Chat Completions 流式调用（相同短输入、同一型号、每次至多 64 Token、零 SDK 重试、固定超时）：一轮原配置，一轮官方文档低推理参数；只输出两个首个 SSE/有效文本时间和初步性能对照。经第三方代理时标注 `RELAY_UNVERIFIED`，API 成功/变快**并不能证明代理严格应用了参数**。一次单样本 A/B 仅为候选筛选，非生产验收。
+
+**下一步依赖和验收**：官方文档白名单 + 本地语法/安全 CI → 用户单次授权隔离 A/B（可能计费）→ 根据对照选择已验证的官方版本与配置能力或已有快速模型方案；若缺少成熟兼容实现不准私自新增模型调用引擎。上线前明确在用实体 4B 是否共用该全局 LLM 配置，只对目标服务做备份/可逆发布；必须验证 ChatGPT WebUI 文字、图片、搜索、原有语音及 4B 不回归，最后才确认 iPhone 真机首帧指标。P0/P1/P2/P3 权重、8 PR、现有 PR #24 Draft、整体 50% 均不改变。
+
+
+## 11. 2026-12-02 网页推理强度：原生文字设置与语音会话级薄适配
+
+用户要求网页支持 Off、Low、Medium、High，文字与语音独立。继续原有 8 PR、阶段权重、P2-1 #24 Draft，不另设平行语音服务。生产已能连续聊天，保留其不可变版本。
+
+- 文字聊天：官方 Open WebUI v0.13.5 的 `src/lib/components/chat/Settings/Advanced/AdvancedParams.svelte` 已有 `reasoning_effort` 自定义输入，默认 Custom 初始化 medium。保留原生功能，不 fork、不重写，不直接改生产文字设置；实际接口支持档位仍需验证。
+- 语音：本地 YAML 模式下 XiaoZhi v0.9.8 的 `WebSocketServer` 为连接创建独立 `ConnectionHandler`，但共享 `self._llm`；`ConnectionHandler.chat` 调用现成 `LLMProvider.response(..., **kwargs)`，固定版目前未转发 reasoning_effort。官方主分支的实例 thinking 配置不是请求级/用户级控制。禁止修改共享 LLM 实例属性或全局 model_name，禁止把新选择写入共享 YAML；禁止为此启动完整 Manager。
+- 候选适配：优先使用官方 OpenAI SDK 已有 `reasoning_effort` 请求参数、现有 XiaoZhi 连接/消息处理器和标准 HTML select，增加必要的会话设置字段映射。只允许 Low/Medium/High，Off 映射 none 且仅在模型明确支持后开放；现有 A/B Low 2.153s vs 7.700s，仅单样本，relay 参数是否执行仍未确认。默认 Low 仅在本功能正式启用且后端确认时生效；旧版或非浏览器客户端不传字段时行为完全一致。未证明模式支持不得显示为已启用。
+- 依赖与验收：P2-1 官方能力及薄适配候选、无共享状态/跨会话泄漏的离线验证；P2-2 原 /webui/ 保护、当前运行镜像源码校验、受控备份/回退及真实请求能力门禁；P3-1 两会话独立、无效选项拒绝、语音 FIFO/Opus 旧回归；P3-2 实机一次验收和文字/4B 无回归。候选后端变动不得自动进入当前生产镜像，先验证授权浏览器会话和设备隔离。若缺少安全映射或上游实际支持，停止上线，不假称已实现四档。
+
+进度保持 P0 100% / P1 100% / P2 0% / P3 0%，整体 50%（既有正式验收口径）；新增功能未获正式生产验收。
+
+
+## 12. 2026-12-02 优先统一 Open WebUI 界面（用户新指令，先集成）
+
+本节调整交付顺序，原 8 PR 和权重不变：先实现文字界面内的连续语音，再启用推理强度候选。保留实际已工作的 /webui/ 与小智服务为回退；不是将两个后端、数据库或账户合并。
+
+官方调查：Open WebUI v0.13.5 `MessageInput.svelte` 原生 Voice 按钮 → `voiceCall` / `showTabs` stores → `Tabs.svelte` 的 Voice 标签 → `MessageInput/CallPanel.svelte`。原生 Realtime bridge 要求 OpenAI Realtime 协议，不是 XiaoZhi WSS + Opus，不可直接改地址。官方 Action 函数为消息级，sandbox rich embed 未证实有相同登录及麦克风权限，不能替代这里的原生 Voice 面板。参见 https://docs.openwebui.com/features/chat-conversations/chat-features/voice-mode/ 、 https://docs.openwebui.com/features/extensibility/ 。
+
+候选：仅适配上述原生 Voice 入口和 CallPanel 的内容为同源 /webui/ iframe；不新增网页框架、独立域名、认证代理、LLM/STT/TTS 或音频实现。保持原生 STT 按钮、聊天/搜索/图片。原语音页面的 owner cookie 仍是独立访问门禁；有效 cookie 可沿用，未登录需在面板内登录，不承诺 SSO 或聊天历史合并。面板关闭、被隐藏或切换标签时卸载 iframe，避免后台麦克风。新候选暂不含推理强度变更。
+ 
+安全边界：已有 /webui/ HTML meta 及历史静态响应的 frame-ancestors 'none'/X-Frame-Options DENY；必须仅对 /webui/ HTML 确认实际响应后将 frame-ancestors 改为 'self'、X-Frame-Options 为 SAMEORIGIN，不允许跨源嵌入，不改变其余 CSP、Access、owner auth、API、WS 路由。优先复用网关原生精确响应头规则，**生产源码/响应头未确认时不部署**。父页面若有额外 frame-src 或 Permissions-Policy 限制，必须先核对，不能宽泛放开。
+
+| 原 PR | 本次交付顺序 | 权重 | 验收 |
+|---|---|---:|---|
+| #24 P2-1 | 固定 Open WebUI tag 最小 UI 适配候选；原生组件编译与面板安全回归；推理候选暂存 | 15 | 既有功能/源文件指纹、仅同源、关闭/隐藏卸载、无自动麦克风 |
+| #25 P2-2 | 受控构建并发布统一 UI，针对实际网关的同源 framing 适配，现有路径和回退备份 | 15 | 实际构建、登录、原生文字与面板、真实 WS、回滚 |
+| P3-1 | 统一页面真实连续语音；再接入已验证档位选择 | 10 | Chrome/iPhone 实际连续对话、隐藏关闭停止 |
+| P3-2 | 性能、稳定和原生文字功能不回归 | 10 | 真实首帧与长会话；旧入口可回退 |
+
+P0=100% (15/15)、P1=100% (35/35)、P2=0%、P3=0%，整体50%，仍按正式验收门禁。原先未发布的推理强度候选不删除、不抢先上线；统一界面优先。此节允许**最小原生 UI 嵌入适配**，不修改现有生产文件、不创建新的后端。没有可验证的实际 VPS 部署权限时不声称正式集成。
+
+
+## 13. 2026-12-02 统一登录（用户要求，先于推理档位发布）
+
+生产统一界面已由用户返回全部 UNIFIED_* 发布 PASS，进入 Voice 面板仍要求旧 owner 密码。原 8 PR、权重保持不变；P2-1 #24 增加会话认证适配与候选 CI，P2-2 受控上线/回退，P3-1 真浏览器登录与连续两轮、退出停止、再做推理档位；P3-2 真实性能验收。原有 P0/P1 不重做。
+
+官方复用：Open WebUI v0.13.5 固定提交 926f826eaef6179c092a936eede6c7363e425975，backend/open_webui/routers/auths.py::get_session_user 使用 get_human_user；utils/auth.py::get_current_user 支持 HttpOnly token Cookie、签名/会话有效性校验、拒绝失效用户；get_human_user 排除 API key/非人类 session token。复用 GET /api/v1/auths/ 的服务端结果，不自行签发/解析 JWT，不传旧密码，不将 token 交给前端 JS。仅现有内部语音 Auth 向同一私有网关固定官方路径转发 token Cookie，禁止跟随重定向，响应只取权限，不转发 token、个人数据或异常内容。原 WS gate 的 gateway secret、Origin、method、URI、专用网页设备身份、OTA 及上游 token 流程保持不变；只替换旧 owner session 判断。旧 login API 禁用，旧 cookie 不再授权，原代码备份可回退。
+
+权限边界：先保持原 owner-only 范围，Open WebUI admin 人类会话可用；普通账户不自动获得语音（既有小智共享浏览器设备身份与历史隔离未证实）。后续家庭多账户必须单独证明隔离及权限映射，不承诺本次开放。每次新 WS 握手直接校验，正常浏览器在页面会话失效时停止音频及 WS；已建立的恶意/非标准客户端 WS 不能只靠握手认证立即撤销，不宣称实现实时服务端踢线。Caddy/Cloudflare/4B/模型/音频模块不修改；只重启必要的既有网页 Auth 容器（需结束通话）；源码及旧页面备份，异常回退。验证缺失/伪造/过期 Cookie、普通角色、原 owner cookie、跨 Origin、权限接口超时、正确管理员，真实 HTTP/WS gate 保留，无密钥输出。当前正式验收仍 P0 100/P1 100/P2 0/P3 0，整体50%；若 live AST/挂载与已验证基线不匹配则拒绝部署。
+
+
+## 14. 2026-12-02 统一入口/登录生产部署后：推理档位及低延迟
+
+继续原 8 PR、阶段权重和既有安全门禁，不重复统一 UI/登录。用户已提交统一 UI 和原生会话认证的生产脚本 PASS 证据；真实浏览器的完整持续对话验收仍单独记录。默认 Low；Off=none（仅模型支持时），Medium/High 同理；文字原生设置保持独立。
+
+| 阶段 | PR/权重 | 本次剩余交付及验收 |
+|---|---|---|
+| P0 | 2 PR / 15% | 已通过，保留 |
+| P1 | 2 PR / 35% | 已通过，保留官方音频/浏览器回归 |
+| P2 | #24 15% + #25 15% | #24 修正原候选：不信任客户端 feature；采用官方 AuthManager 复用、现有已验证网页登录门禁的专用签名证明、服务器会话绑定、模型能力和参数映射；Gitleaks 历史与工作树扫描；CI 隔离回归。#25 才是 live 镜像/网关/权限与配置核验、支持档位受控真实 API 验证、私有运行时密钥和完整回退，受控发布 |
+| P3 | 2 PR / 各 10% | 两轮与 10 分钟真实 Chrome/iPhone 语音；语音档位独立、文字回归；端到端首帧目标 <5s，按实际分布验收 |
+
+当前固定 XiaoZhi v0.9.8 的 `WebSocketServer._llm` 为共享对象，`auth.enabled` 可关闭，device/client ID 与客户端 features 均不能独立作为信任依据。官方 `core/auth.py::AuthManager` HMAC-SHA256 令牌绑定 client_id/device_id，可在既有认证成功的网页握手复用独立用途的短时证明；不得在 GitHub 存放真实签名密钥、真实设备身份、上游 bearer。需在运行时从受保护配置派生/配置隔离用途密钥，严格审查实际网关是否仅在认证通过后传递证明；小智连接在任何日志前清除证明，不记录原始握手 headers。无证明/伪造/过期/不同设备时保持原行为。旧候选并非可直接发布。若生产信任链、运行时来源、专用身份、4B 共享服务边界或回退无法证实，则停止发布，不能绕开。不得擅自重启/改动 4B 设备；若共用后端部署需明确维护窗口，先准备可逆候选。
+
+API 参考 https://developers.openai.com/api/docs/guides/reasoning?api-mode=chat 与 https://developers.openai.com/api/docs/guides/deployment-checklist：支持档位依模型而定，none 可能 400，不能把不传参数当 Off；部分模型需避免温度/top_p 与非 none 推理参数冲突。先用已获实测的 Low（2.153s vs 7.700s、单样本、relay 未证实参数遵守）作为候选，不保证首帧 5s；只在 API 参数支持与运行时绑定通过时启用。其它档位未验证则禁用，不盲目选择模型供应商。测量沿用官方 SDK/EdgeTTS，禁止重复发出无必要付费请求。
+
+GDGS 9/10 强制：官方 Gitleaks 固定版本及发布文件 SHA256，扫描 Git 历史、tracked 工作树、待发布候选包，输出固定通过/阻断标志，不输出扫描发现内容；严禁添加全局忽略/绕过。仓库规则是否强制要求该检查需单独核对，CI 通过不等于已设置 branch protection。开发和验收进度仍 P0 100/P1 100/P2 0/P3 0，总体50%，直到原正式门禁验收。
+
+## 15. 2026-12-02 用户批准的最小增量发布范围
+
+个人/家庭使用，不扩大工程范围。继续原 8 PR、原权重、GDGS 密钥/隐私红线。保留已上线 Open WebUI 文字、视觉、搜索、原生登录及原语音入口，**不部署完整前端候选包，不重建生产前端，不新增语音后端**。完整前端构建及其独立安全扫描保留为显式手动工作流选项；未通过安全扫描的全量产物仍不得上传、合并为发布物或部署。此前失败记录保留，不视为通过。日常语音增量 CI 仍强制扫描全部 Git 历史、当前源码、每个候选产物及合成密钥阻断测试；保留实际 Chrome、官方协议和认证回归。禁止以范围调整为理由放行任何未通过扫描的包。
+
+- #24（15%）：仅验收已通过安全门禁的语音/推理最小候选；全量前端不属于本次发布范围。保留已有候选脚本但不执行全量发布。全部相关 CI 通过且合并后才计入 65%。
+- #25（15%）：一次性核对当前生产源码、实际模型支持档位、共享小智服务影响、现有登录/Caddy 安全边界，采用已有备份/回退工具最小增量发布。实际后端证据及受控发布不可用时保持阻断。默认 Low；Off/Medium/High 仅实际支持时开放。禁止未经授权重启共享后端。
+- P3（20%）：保留必要核心功能、真实连续对话、性能及原功能无回归；低概率非安全异常不继续扩展。
+
+完整前端最后一次失败记录：46875965161，7 条候选命中中 5 条位于 Source Map mappings，2 条映射至锁定的 transformers 3.8.1；不据此宣布全量产物通过。当前正式进度仍为 50%，#24/#25 按实际验收计分。
