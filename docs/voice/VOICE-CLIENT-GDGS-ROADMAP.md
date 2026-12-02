@@ -183,3 +183,23 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 - 依赖与验收：P2-1 官方能力及薄适配候选、无共享状态/跨会话泄漏的离线验证；P2-2 原 /webui/ 保护、当前运行镜像源码校验、受控备份/回退及真实请求能力门禁；P3-1 两会话独立、无效选项拒绝、语音 FIFO/Opus 旧回归；P3-2 实机一次验收和文字/4B 无回归。候选后端变动不得自动进入当前生产镜像，先验证授权浏览器会话和设备隔离。若缺少安全映射或上游实际支持，停止上线，不假称已实现四档。
 
 进度保持 P0 100% / P1 100% / P2 0% / P3 0%，整体 50%（既有正式验收口径）；新增功能未获正式生产验收。
+
+
+## 12. 2026-12-02 优先统一 Open WebUI 界面（用户新指令，先集成）
+
+本节调整交付顺序，原 8 PR 和权重不变：先实现文字界面内的连续语音，再启用推理强度候选。保留实际已工作的 /webui/ 与小智服务为回退；不是将两个后端、数据库或账户合并。
+
+官方调查：Open WebUI v0.13.5 `MessageInput.svelte` 原生 Voice 按钮 → `voiceCall` / `showTabs` stores → `Tabs.svelte` 的 Voice 标签 → `MessageInput/CallPanel.svelte`。原生 Realtime bridge 要求 OpenAI Realtime 协议，不是 XiaoZhi WSS + Opus，不可直接改地址。官方 Action 函数为消息级，sandbox rich embed 未证实有相同登录及麦克风权限，不能替代这里的原生 Voice 面板。参见 https://docs.openwebui.com/features/chat-conversations/chat-features/voice-mode/ 、 https://docs.openwebui.com/features/extensibility/ 。
+
+候选：仅适配上述原生 Voice 入口和 CallPanel 的内容为同源 /webui/ iframe；不新增网页框架、独立域名、认证代理、LLM/STT/TTS 或音频实现。保持原生 STT 按钮、聊天/搜索/图片。原语音页面的 owner cookie 仍是独立访问门禁；有效 cookie 可沿用，未登录需在面板内登录，不承诺 SSO 或聊天历史合并。面板关闭、被隐藏或切换标签时卸载 iframe，避免后台麦克风。新候选暂不含推理强度变更。
+ 
+安全边界：已有 /webui/ HTML meta 及历史静态响应的 frame-ancestors 'none'/X-Frame-Options DENY；必须仅对 /webui/ HTML 确认实际响应后将 frame-ancestors 改为 'self'、X-Frame-Options 为 SAMEORIGIN，不允许跨源嵌入，不改变其余 CSP、Access、owner auth、API、WS 路由。优先复用网关原生精确响应头规则，**生产源码/响应头未确认时不部署**。父页面若有额外 frame-src 或 Permissions-Policy 限制，必须先核对，不能宽泛放开。
+
+| 原 PR | 本次交付顺序 | 权重 | 验收 |
+|---|---|---:|---|
+| #24 P2-1 | 固定 Open WebUI tag 最小 UI 适配候选；原生组件编译与面板安全回归；推理候选暂存 | 15 | 既有功能/源文件指纹、仅同源、关闭/隐藏卸载、无自动麦克风 |
+| #25 P2-2 | 受控构建并发布统一 UI，针对实际网关的同源 framing 适配，现有路径和回退备份 | 15 | 实际构建、登录、原生文字与面板、真实 WS、回滚 |
+| P3-1 | 统一页面真实连续语音；再接入已验证档位选择 | 10 | Chrome/iPhone 实际连续对话、隐藏关闭停止 |
+| P3-2 | 性能、稳定和原生文字功能不回归 | 10 | 真实首帧与长会话；旧入口可回退 |
+
+P0=100% (15/15)、P1=100% (35/35)、P2=0%、P3=0%，整体50%，仍按正式验收门禁。原先未发布的推理强度候选不删除、不抢先上线；统一界面优先。此节允许**最小原生 UI 嵌入适配**，不修改现有生产文件、不创建新的后端。没有可验证的实际 VPS 部署权限时不声称正式集成。
