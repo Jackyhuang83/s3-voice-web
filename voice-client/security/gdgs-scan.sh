@@ -48,15 +48,25 @@ regexTarget = "secret"
 paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
 regexes = ['''^MDEyMzQ1Njc4OWFiY2RlZg==$''']
 
-# Residual duplicate at historical/current line 182 is the same reviewed
-# public handshake expression. Exact whole-line match, not a path exclusion.
+# Only the audited protocol header and its exact non-authentication nonce.
+# Keep a separate immutable-commit-scoped rule for the previous config's
+# historical literal of this same public expression, not current scanner code.
 [[allowlists]]
 targetRules = ["generic-api-key"]
-description = "Exact reviewed unauthenticated HTTP upgrade probe expression"
+description = "Exact public WebSocket upgrade match"
 condition = "AND"
-regexTarget = "line"
+regexTarget = "match"
 paths = ['''(?:^|/)voice-client/security/publish-unified-webui\.py$''']
-regexes = ['''^        headers\.update\(\{"Origin":"https://webvoice\.cncloudx\.com","Connection":"Upgrade","Upgrade":"websocket","Sec-WebSocket-Version":"13","Sec-WebSocket-Key":"MDEyMzQ1Njc4OWFiY2RlZg=="\}\)$''']
+regexes = ['''(?:Sec|ec|c)-WebSocket-Key["']\s*:\s*["']MDEyMzQ1Njc4OWFiY2RlZg==["']''']
+
+[[allowlists]]
+targetRules = ["generic-api-key"]
+description = "Historical reviewed public nonce regex literal only"
+condition = "AND"
+regexTarget = "match"
+commits = ["b713a5de0159727ff685a6dee76f0ca0158f737e"]
+paths = ['''(?:^|/)voice-client/security/gdgs-scan\.sh$''']
+regexes = ['''(?:Sec|ec|c)-WebSocket-Key["']\s*:\s*["']MDEyMzQ1Njc4OWFiY2RlZg==["']''']
 
 GDGS_REVIEWED
 verify_reviewed_config() {
