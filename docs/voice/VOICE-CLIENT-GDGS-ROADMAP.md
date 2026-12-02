@@ -212,3 +212,21 @@ P0=100% (15/15)、P1=100% (35/35)、P2=0%、P3=0%，整体50%，仍按正式验�
 官方复用：Open WebUI v0.13.5 固定提交 926f826eaef6179c092a936eede6c7363e425975，backend/open_webui/routers/auths.py::get_session_user 使用 get_human_user；utils/auth.py::get_current_user 支持 HttpOnly token Cookie、签名/会话有效性校验、拒绝失效用户；get_human_user 排除 API key/非人类 session token。复用 GET /api/v1/auths/ 的服务端结果，不自行签发/解析 JWT，不传旧密码，不将 token 交给前端 JS。仅现有内部语音 Auth 向同一私有网关固定官方路径转发 token Cookie，禁止跟随重定向，响应只取权限，不转发 token、个人数据或异常内容。原 WS gate 的 gateway secret、Origin、method、URI、专用网页设备身份、OTA 及上游 token 流程保持不变；只替换旧 owner session 判断。旧 login API 禁用，旧 cookie 不再授权，原代码备份可回退。
 
 权限边界：先保持原 owner-only 范围，Open WebUI admin 人类会话可用；普通账户不自动获得语音（既有小智共享浏览器设备身份与历史隔离未证实）。后续家庭多账户必须单独证明隔离及权限映射，不承诺本次开放。每次新 WS 握手直接校验，正常浏览器在页面会话失效时停止音频及 WS；已建立的恶意/非标准客户端 WS 不能只靠握手认证立即撤销，不宣称实现实时服务端踢线。Caddy/Cloudflare/4B/模型/音频模块不修改；只重启必要的既有网页 Auth 容器（需结束通话）；源码及旧页面备份，异常回退。验证缺失/伪造/过期 Cookie、普通角色、原 owner cookie、跨 Origin、权限接口超时、正确管理员，真实 HTTP/WS gate 保留，无密钥输出。当前正式验收仍 P0 100/P1 100/P2 0/P3 0，整体50%；若 live AST/挂载与已验证基线不匹配则拒绝部署。
+
+
+## 14. 2026-12-02 统一入口/登录生产部署后：推理档位及低延迟
+
+继续原 8 PR、阶段权重和既有安全门禁，不重复统一 UI/登录。用户已提交统一 UI 和原生会话认证的生产脚本 PASS 证据；真实浏览器的完整持续对话验收仍单独记录。默认 Low；Off=none（仅模型支持时），Medium/High 同理；文字原生设置保持独立。
+
+| 阶段 | PR/权重 | 本次剩余交付及验收 |
+|---|---|---|
+| P0 | 2 PR / 15% | 已通过，保留 |
+| P1 | 2 PR / 35% | 已通过，保留官方音频/浏览器回归 |
+| P2 | #24 15% + #25 15% | #24 修正原候选：不信任客户端 feature；采用官方 AuthManager 复用、现有已验证网页登录门禁的专用签名证明、服务器会话绑定、模型能力和参数映射；Gitleaks 历史与工作树扫描；CI 隔离回归。#25 才是 live 镜像/网关/权限与配置核验、支持档位受控真实 API 验证、私有运行时密钥和完整回退，受控发布 |
+| P3 | 2 PR / 各 10% | 两轮与 10 分钟真实 Chrome/iPhone 语音；语音档位独立、文字回归；端到端首帧目标 <5s，按实际分布验收 |
+
+当前固定 XiaoZhi v0.9.8 的 `WebSocketServer._llm` 为共享对象，`auth.enabled` 可关闭，device/client ID 与客户端 features 均不能独立作为信任依据。官方 `core/auth.py::AuthManager` HMAC-SHA256 令牌绑定 client_id/device_id，可在既有认证成功的网页握手复用独立用途的短时证明；不得在 GitHub 存放真实签名密钥、真实设备身份、上游 bearer。需在运行时从受保护配置派生/配置隔离用途密钥，严格审查实际网关是否仅在认证通过后传递证明；小智连接在任何日志前清除证明，不记录原始握手 headers。无证明/伪造/过期/不同设备时保持原行为。旧候选并非可直接发布。若生产信任链、运行时来源、专用身份、4B 共享服务边界或回退无法证实，则停止发布，不能绕开。不得擅自重启/改动 4B 设备；若共用后端部署需明确维护窗口，先准备可逆候选。
+
+API 参考 https://developers.openai.com/api/docs/guides/reasoning?api-mode=chat 与 https://developers.openai.com/api/docs/guides/deployment-checklist：支持档位依模型而定，none 可能 400，不能把不传参数当 Off；部分模型需避免温度/top_p 与非 none 推理参数冲突。先用已获实测的 Low（2.153s vs 7.700s、单样本、relay 未证实参数遵守）作为候选，不保证首帧 5s；只在 API 参数支持与运行时绑定通过时启用。其它档位未验证则禁用，不盲目选择模型供应商。测量沿用官方 SDK/EdgeTTS，禁止重复发出无必要付费请求。
+
+GDGS 9/10 强制：官方 Gitleaks 固定版本及发布文件 SHA256，扫描 Git 历史、tracked 工作树、待发布候选包，输出固定通过/阻断标志，不输出扫描发现内容；严禁添加全局忽略/绕过。仓库规则是否强制要求该检查需单独核对，CI 通过不等于已设置 branch protection。开发和验收进度仍 P0 100/P1 100/P2 0/P3 0，总体50%，直到原正式门禁验收。
