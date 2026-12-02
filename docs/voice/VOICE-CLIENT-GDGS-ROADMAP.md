@@ -260,3 +260,11 @@ P2 #24/#25 已合并；用户提供生产 MINIMAL_RELEASE_PRODUCTION_INCREMENT_P
 #26 已合并且生产单文件发布通过，但用户在顶层页面也重复报告 Hello 成功、0 帧/0% 输入；另有一次真实 207 帧上行、78 帧错误提示下行、34.3s 首帧。不能将导航改动当作修复麦克风。P3-1 原7%保持未验收；由于 #26 已合并，追加一个纠正 PR（P3 共4 PR，整体10 PR），不增加权重。P3-2 搜索、P3-3 性能仍各7/6%。整体80%。
 
 纠正范围：复用现有浏览器原生 AudioContext/MediaStream/AudioWorklet、原 Opus 与 FIFO；参考 https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/state 和 https://bugs.webkit.org/show_bug.cgi?id=273511。严查 running、音轨状态、首个本地 PCM 帧后才建立 WS；限时恢复一次，仍失败释放资源并仅显示本地状态枚举。禁止重新实现编解码、改变后台停止规则或关闭回声消除。先合成故障测试、现有真实 Chrome CI、安全扫描；生产最小单静态文件替换、原始指纹、可回退；真实 iPhone 验收前不计分。没有生产会话日志，LLM stream exception 的具体原因未知；搜索和延迟任务暂不启动部署。#26 导航保留，不再反复要求用户试旧入口。
+
+## 18. P3-1 running/live 再现：最后一个麦克风纠正 PR
+
+#27 已合并、单文件生产发布通过，但一次 304 帧上行及 486 帧下行、10.9s 首帧成功后又出现 running/live 零帧。正式进度仍 P0 100% / P1 100% / P2 100% / P3 0%，整体80%。不把一次成功或模拟测试当作稳定性通过。
+
+依据 WebKit #263627 的真实报告（running 但 currentTime 不推进）及 Web Audio API 的 currentTime 定义，复用原生 suspend/resume，仅在首帧等待失败且时钟未推进时限时尝试一次；有时钟推进则保留原生 source 重连。失败只显示固定 clock 状态枚举，释放资源，不发送音频。保持原 #27 的帧门禁、Opus、FIFO、后台停止、权限、登录和模型不变。现有生成器和发布器增量复用，回退必须精确恢复 #27 生产文件。模拟时钟停滞/恢复、持续失败及原有正常路径、安全扫描后才可发布。真实 iPhone 验收仍独立；若仍失败停止盲目迭代，保留回退并依据状态证据重审成熟采集路径，不自研替代音频栈。
+
+P3 调整为最多5个 PR：#26、#27、本次纠正（预计#28）共同占7%，搜索（预计#29）7%，延迟（预计#30）6%。整体共11 PR，权重不变；不再扩展 P3 PR 数量。后端及 Cloudflare 不修改。来源：https://bugs.webkit.org/show_bug.cgi?id=263627 、 https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/currentTime 。
