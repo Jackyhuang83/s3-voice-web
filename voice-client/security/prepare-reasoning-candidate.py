@@ -273,7 +273,7 @@ def test_server(p):
     assert all(c["stream"] is True for c in calls)
     assert llm.web_reasoning_modes == ("low","medium","high")
     # Exercise the actual listen handler branch. No ASR/TTS calls on updates.
-    update = load_method(p[LISTEN],"handle",{"Dict":dict,"Any":object})
+    update = load_method(p[LISTEN],"handle",{"Dict":dict,"Any":object,"json":json})
     class WS:
         def __init__(self): self.messages=[]
         async def send(self, raw): self.messages.append(json.loads(raw))
@@ -315,7 +315,7 @@ def main():
             dest.parent.mkdir(parents=True,exist_ok=True)
             dest.write_text(source,encoding="utf8")
         subprocess.run(["node","--check",str(root/"web"/"audio-ui.mjs")],check=True)
-        subprocess.run(["node","--test",str(ROOT/"test"/"reasoning-candidate.test.mjs"),str(root/"web"/"audio-ui.mjs")],check=True, env={**__import__("os").environ,"VOICE_REASONING_CANDIDATE":str(root/"web"/"audio-ui.mjs")})
+        subprocess.run(["node","--test",str(ROOT/"test"/"reasoning-candidate.test.mjs")],check=True, env={**__import__("os").environ,"VOICE_REASONING_CANDIDATE":str(root/"web"/"audio-ui.mjs")})
         # No separate runtime, no Docker operation, no live configuration.
     print("VOICE_REASONING_CANDIDATE_ONLY_PASS")
 
