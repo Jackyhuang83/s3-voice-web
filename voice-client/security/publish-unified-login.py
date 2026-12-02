@@ -171,7 +171,9 @@ def html_overlay(raw):
     s=raw.decode()
     s=replace_once(s,'<h2>连接语音服务</h2>','<h2>正在验证统一登录</h2>')
     s=replace_once(s,'<p>使用原来的语音服务访问密码，不需要新建账户。</p>','<p>使用已登录的 Open WebUI 账户。</p>')
-    s=replace_once(s,'<form id="loginForm" autocomplete="off">','<form id="loginForm" autocomplete="off" hidden>')
+    form=re.findall(r'<form id="loginForm" autocomplete="off">[\s\S]*?</form>',s)
+    need(len(form)==1,"LEGACY_FORM_ANCHOR_MISMATCH")
+    s=s.replace(form[0],"",1)
     s=replace_once(s,'<span>已连接语音服务</span>','<span>Open WebUI 已认证</span>')
     return s.encode()
 
@@ -212,6 +214,46 @@ def test(reference):
         Fake.status=200
     with patch("http.client.HTTPConnection",side_effect=TimeoutError):
         assert not validate(handler("token=aaa.bbb.ccc"))
+    # Exercise the original WSS gate method; the only authorization delta is
+    # the native session decision. No invalid request can reach the OTA call.
+    import hmac
+    import urllib.request
+    import urllib.error
+    wsnode=methods(candidate)[("AuthHandler","ws_auth")]
+    wsn={"hmac":hmac,"json":json,"urllib":__import__("urllib")}
+    exec(compile(ast.Module(body=[wsnode],type_ignores=[]),"ws-gate-test","exec"),wsn)
+    class Gate:
+        def __init__(self):
+            self.server=NS(cfg=NS(gateway_secret="CI_GATE_ONLY",device_id="02:00:00:00:00:01",
+                client_id="CI_BROWSER",ota="http://upstream:8003/xiaozhi/ota/"))
+            self.headers={"X-S3-Gateway-Secret":"CI_GATE_ONLY","X-Forwarded-Method":"GET","X-Forwarded-Uri":"/webui/ws"}
+            self.origin=True
+            self.session=True
+            self.result=None
+        def origin_ok(self):return self.origin
+        def openwebui_session_active(self):return self.session
+        def deny(self,status=403):self.result=(status,[])
+        def respond(self,status,body,headers):self.result=(status,headers)
+    with patch("urllib.request.build_opener") as ota:
+        for invalid in ("secret","origin","session","method","uri"):
+            g=Gate()
+            if invalid=="secret":g.headers["X-S3-Gateway-Secret"]="bad"
+            elif invalid=="origin":g.origin=False
+            elif invalid=="session":g.session=False
+            elif invalid=="method":g.headers["X-Forwarded-Method"]="POST"
+            else:g.headers["X-Forwarded-Uri"]="/xiaozhi/v1/"
+            wsn["ws_auth"](g)
+            assert g.result==(403,[])
+        ota.assert_not_called()
+        response=ota.return_value.open.return_value.__enter__.return_value
+        response.status=200
+        response.read.return_value=b'{"websocket":{"token":"CI_TOKEN_ONLY"}}'
+        g=Gate()
+        wsn["ws_auth"](g)
+        assert g.result[0]==200 and dict(g.result[1])=={
+            "X-S3-WS-Authorization":"Bearer CI_TOKEN_ONLY",
+            "X-S3-WS-Device":"02:00:00:00:00:01","X-S3-WS-Client":"CI_BROWSER"}
+    print("UNIFIED_LOGIN_ORIGINAL_WSS_GATE_TEST_PASS",flush=True)
     assert 'self.openwebui_session_active()' in candidate.decode()
     assert 'if self.path in ("/webui/api/login", "/webui/api/logout"):' in candidate.decode()
     print("UNIFIED_LOGIN_OFFICIAL_SESSION_ADAPTER_SELFTEST_PASS",flush=True)
