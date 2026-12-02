@@ -14,13 +14,15 @@ function setup(mode){
       options:['none','low','medium','high'].map(value=>({value})),
       addEventListener(){},setAttribute(){},querySelector(){return null;}});
   }
-  let sockets=0,starts=0,stops=0,connections=0,resumes=0,closed=0,encodes=0;
+  let sockets=0,starts=0,stops=0,connections=0,resumes=0,closed=0,encodes=0,suspends=0,clock=0;
   const track={readyState:'live',enabled:true,muted:false,addEventListener(){},stop(){stops++;}};
   const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
   let processor,ws;
   class Context{
     constructor(){this.state=mode==='interrupted'?'interrupted':'running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
-    resume(){resumes++;return this.state==='interrupted'?new Promise(()=>{}):Promise.resolve();}
+    get currentTime(){if(mode==='clock-stalled'||mode==='clock-hung'||mode==='clock-recover'&&!suspends)return 0;return clock+=0.1;}
+    suspend(){suspends++;if(mode==='clock-hung')return new Promise(()=>{});this.state='suspended';return Promise.resolve();}
+    resume(){resumes++;if(this.state==='interrupted')return new Promise(()=>{});this.state='running';return Promise.resolve();}
     close(){closed++;this.state='closed';return Promise.resolve();}
     createMediaStreamSource(){return {connect(){connections++;},disconnect(){}};}
     createGain(){return {gain:{value:1},connect(){},disconnect(){}};}
@@ -29,7 +31,7 @@ function setup(mode){
     constructor(){processor=this;this.port={postMessage(msg){
       if(msg.type==='start'){
         starts++;
-        if(mode==='good'||mode==='retry'&&starts>=2) queueMicrotask(()=>processor.port.onmessage({data:{type:'frame',data:new Int16Array(960)}}));
+        if(mode==='good'||(mode==='retry'||mode==='clock-recover'&&suspends===1)&&starts>=2) queueMicrotask(()=>processor.port.onmessage({data:{type:'frame',data:new Int16Array(960)}}));
       }
     }};}
     connect(){} disconnect(){}
@@ -48,7 +50,7 @@ function setup(mode){
     createXiaozhiCodec:async()=>({encode(){encodes++;return new Uint8Array(1);},free(){}}),
   };
   vm.runInNewContext(source.replace(line,'')+'\n;globalThis.api={openVoice,stopVoice,get:()=>current};',sandbox);
-  return {api:sandbox.api,stats:()=>({sockets,starts,stops,connections,resumes,closed,encodes}),
+  return {api:sandbox.api,stats:()=>({sockets,starts,stops,connections,resumes,closed,encodes,suspends}),
     status:()=>elements.get('voiceStatus').textContent,hello:()=>ws.onmessage({data:JSON.stringify({type:'hello',session_id:'test'})})};
 }
 test('capture is proven locally before any socket or encoding',async()=>{
@@ -60,7 +62,7 @@ test('capture is proven locally before any socket or encoding',async()=>{
 });
 test('native reconnect once recovers initial no-frame failure',async()=>{
   const f=setup('retry');await f.api.openVoice();
-  assert.equal(f.stats().connections,2);assert.equal(f.stats().starts,2);
+  assert.equal(f.stats().connections,2);assert.equal(f.stats().starts,2);assert.equal(f.stats().suspends,0);
   assert.equal(f.stats().sockets,1);assert.equal(f.stats().encodes,0);f.api.stopVoice();
 });
 test('persistent zero frames cannot create a misleading connected session',async()=>{
@@ -74,4 +76,21 @@ test('interrupted resume cannot hang or open socket',async()=>{
   await assert.rejects(f.api.openVoice());
   assert.equal(f.stats().sockets,0);assert.equal(f.stats().stops,1);
   assert.equal(f.stats().closed,1);
+});
+
+test('stalled clock is reset once before any WS; recovery still requires real PCM',async()=>{
+  const f=setup('clock-recover');await f.api.openVoice();
+  assert.equal(f.stats().suspends,1);assert.equal(f.stats().starts,2);
+  assert.equal(f.stats().sockets,1);assert.equal(f.stats().encodes,0);f.api.stopVoice();
+});
+test('persistent stalled clock releases all resources without WS',async()=>{
+  const f=setup('clock-stalled');await f.api.openVoice();
+  assert.equal(f.stats().suspends,1);assert.equal(f.stats().starts,2);
+  assert.equal(f.stats().sockets,0);assert.equal(f.stats().closed,1);assert.equal(f.stats().stops,1);
+  assert.match(f.status(),/clock:stalled/);
+});
+test('hung native suspend is bounded and cannot open WS',async()=>{
+  const f=setup('clock-hung');await f.api.openVoice();
+  assert.equal(f.stats().suspends,1);assert.equal(f.stats().starts,1);
+  assert.equal(f.stats().sockets,0);assert.equal(f.stats().closed,1);assert.equal(f.stats().stops,1);
 });
