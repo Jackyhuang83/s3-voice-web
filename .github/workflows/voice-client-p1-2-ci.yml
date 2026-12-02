@@ -373,20 +373,6 @@ jobs:
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/s3voice-svelte" --ignore-scripts --no-audit --no-fund svelte@5.56.0
           python3 -B voice-client/security/prepare-unified-webui.py --compiler "$RUNNER_TEMP/s3voice-svelte" --artifact "$RUNNER_TEMP/s3voice-unified-webui.tar.gz"
-      - name: Retain unified UI candidate (not a production release)
-        uses: actions/upload-artifact@v4
-        with:
-          name: s3voice-unified-webui
-          path: ${{ runner.temp }}/s3voice-unified-webui.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-      - name: Preserve reviewed reasoning overlay (candidate, not release)
-        uses: actions/upload-artifact@v4
-        with:
-          name: s3voice-reasoning-candidate
-          path: ${{ runner.temp }}/s3voice-reasoning-candidate.tar.gz
-          if-no-files-found: error
-          retention-days: 14
       - name: Actual WASM/FIR, original queue, multi-turn official XiaoZhi protocol
         run: |
           set -euo pipefail
@@ -570,6 +556,31 @@ jobs:
           (cd "$root"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           test -s "$root/SHA256SUMS"
           echo VOICE_P2_1_PUBLIC_STATIC_RELEASE_CLEAN_AND_CHECKSUMMED_PASS
+      - name: GDGS mandatory secret gate before any candidate artifact upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash voice-client/security/gdgs-scan.sh --repository
+          for candidate in s3voice-unified-webui s3voice-reasoning-candidate; do
+            mkdir "$RUNNER_TEMP/$candidate-scan"
+            tar -xzf "$RUNNER_TEMP/$candidate.tar.gz" -C "$RUNNER_TEMP/$candidate-scan"
+            bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/$candidate-scan"
+          done
+          bash voice-client/security/gdgs-scan.sh --directory voice-client/voice-only-release
+      - name: Retain unified UI candidate (not a production release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-unified-webui
+          path: ${{ runner.temp }}/s3voice-unified-webui.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve reviewed reasoning overlay (candidate, not release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-reasoning-candidate
+          path: ${{ runner.temp }}/s3voice-reasoning-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload verified isolated public static release candidate
         uses: actions/upload-artifact@v4
         with:
@@ -583,6 +594,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: GDGS secret gate before full frontend candidate build
+        run: bash voice-client/security/gdgs-scan.sh --repository
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -656,6 +672,8 @@ jobs:
           tar -czf "$RUNNER_TEMP/unified-frontend.tar.gz" -C "$root" build voice source-manifest.json SHA256SUMS
           sha256sum "$RUNNER_TEMP/unified-frontend.tar.gz"
           echo UNIFIED_FULL_STATIC_BUNDLE_PASS
+      - name: GDGS scan exact packaged frontend before artifact upload
+        run: bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/unified-frontend"
       - name: Upload full frontend candidate (not deployed)
         uses: actions/upload-artifact@v4
         with:
