@@ -345,7 +345,7 @@ def main():
     args=parser.parse_args()
     if args.mode=="self-test":
         compile(PROBE,"private-mode-probe","exec")
-            assert MODES==("low","medium","high","none")
+        assert MODES==("low","medium","high","none")
         assert digest(None) is None and digest(b"")!=digest(None)
         # Exercise the same private backup and rollback file operations with
         # synthetic local files only. No Docker, network or credentials.
