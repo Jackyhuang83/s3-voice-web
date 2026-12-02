@@ -506,3 +506,89 @@ jobs:
           path: voice-client/voice-only-release/
           if-no-files-found: error
           retention-days: 7
+
+  unified-openwebui-full-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build source-pinned overlay without modifying stable voice assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/s3voice-svelte" --ignore-scripts --no-audit --no-fund svelte@5.56.0
+          python3 -B voice-client/security/prepare-unified-webui.py --compiler "$RUNNER_TEMP/s3voice-svelte" --artifact "$RUNNER_TEMP/unified-source.tar.gz"
+          mkdir "$RUNNER_TEMP/unified-source"
+          tar -xzf "$RUNNER_TEMP/unified-source.tar.gz" -C "$RUNNER_TEMP/unified-source"
+      - name: Checkout exact official Open WebUI release
+        uses: actions/checkout@v4
+        with:
+          repository: open-webui/open-webui
+          ref: 926f826eaef6179c092a936eede6c7363e425975
+          path: official-openwebui
+          persist-credentials: false
+      - name: Verify official source and apply only reviewed UI overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          source=Path(os.environ['RUNNER_TEMP'])/'unified-source'
+          root=Path('official-openwebui')
+          m=json.loads((source/'manifest.json').read_text())
+          assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()==m['openwebui_commit']
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          for p,sha in m['original_openwebui_blobs'].items():
+              dest=root/p
+              data=(source/'openwebui'/p).read_bytes()
+              assert blob(dest.read_bytes())==sha
+              assert blob(data)==m['candidate_blobs']['openwebui/'+p]
+              dest.write_bytes(data)
+          changes=subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).splitlines()
+          assert set(changes)==set(m['original_openwebui_blobs'])
+          assert json.loads((root/'package.json').read_text())['version']=='0.13.5'
+          print('UNIFIED_FULL_BUILD_OFFICIAL_SOURCE_PIN_PASS')
+          PY
+      - name: Build full official frontend using upstream locked dependency recipe
+        working-directory: official-openwebui
+        shell: bash
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+          CYPRESS_INSTALL_BINARY: '0'
+          APP_BUILD_CHANNEL: s3voice-unified
+          APP_BUILD_HASH: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npm ci --force --no-audit --no-fund
+          npm run build
+          test -s build/index.html
+          test -d build/_app/immutable
+          grep -R -l -F 'S3-Voice 连续语音' build/_app/immutable --include='*.js' > "$RUNNER_TEMP/unified-chunks"
+          test -s "$RUNNER_TEMP/unified-chunks"
+          echo UNIFIED_FULL_OFFICIAL_FRONTEND_BUILD_PASS
+      - name: Package static frontend with file integrity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/unified-frontend"
+          mkdir "$root"
+          # The official runtime backend, database, models and secrets are not copied.
+          cp -a official-openwebui/build "$root/build"
+          cp -a "$RUNNER_TEMP/unified-source/voice" "$root/voice"
+          cp "$RUNNER_TEMP/unified-source/manifest.json" "$root/source-manifest.json"
+          (cd "$root"; find build voice -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          (cd "$root"; sha256sum -c --quiet SHA256SUMS)
+          tar -czf "$RUNNER_TEMP/unified-frontend.tar.gz" -C "$root" build voice source-manifest.json SHA256SUMS
+          sha256sum "$RUNNER_TEMP/unified-frontend.tar.gz"
+          echo UNIFIED_FULL_STATIC_BUNDLE_PASS
+      - name: Upload full frontend candidate (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-unified-full-frontend
+          path: ${{ runner.temp }}/unified-frontend.tar.gz
+          if-no-files-found: error
+          retention-days: 14
