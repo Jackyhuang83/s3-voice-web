@@ -203,3 +203,12 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 | P3-2 | 性能、稳定和原生文字功能不回归 | 10 | 真实首帧与长会话；旧入口可回退 |
 
 P0=100% (15/15)、P1=100% (35/35)、P2=0%、P3=0%，整体50%，仍按正式验收门禁。原先未发布的推理强度候选不删除、不抢先上线；统一界面优先。此节允许**最小原生 UI 嵌入适配**，不修改现有生产文件、不创建新的后端。没有可验证的实际 VPS 部署权限时不声称正式集成。
+
+
+## 13. 2026-12-02 统一登录（用户要求，先于推理档位发布）
+
+生产统一界面已由用户返回全部 UNIFIED_* 发布 PASS，进入 Voice 面板仍要求旧 owner 密码。原 8 PR、权重保持不变；P2-1 #24 增加会话认证适配与候选 CI，P2-2 受控上线/回退，P3-1 真浏览器登录与连续两轮、退出停止、再做推理档位；P3-2 真实性能验收。原有 P0/P1 不重做。
+
+官方复用：Open WebUI v0.13.5 固定提交 926f826eaef6179c092a936eede6c7363e425975，backend/open_webui/routers/auths.py::get_session_user 使用 get_human_user；utils/auth.py::get_current_user 支持 HttpOnly token Cookie、签名/会话有效性校验、拒绝失效用户；get_human_user 排除 API key/非人类 session token。复用 GET /api/v1/auths/ 的服务端结果，不自行签发/解析 JWT，不传旧密码，不将 token 交给前端 JS。仅现有内部语音 Auth 向同一私有网关固定官方路径转发 token Cookie，禁止跟随重定向，响应只取权限，不转发 token、个人数据或异常内容。原 WS gate 的 gateway secret、Origin、method、URI、专用网页设备身份、OTA 及上游 token 流程保持不变；只替换旧 owner session 判断。旧 login API 禁用，旧 cookie 不再授权，原代码备份可回退。
+
+权限边界：先保持原 owner-only 范围，Open WebUI admin 人类会话可用；普通账户不自动获得语音（既有小智共享浏览器设备身份与历史隔离未证实）。后续家庭多账户必须单独证明隔离及权限映射，不承诺本次开放。每次新 WS 握手直接校验，正常浏览器在页面会话失效时停止音频及 WS；已建立的恶意/非标准客户端 WS 不能只靠握手认证立即撤销，不宣称实现实时服务端踢线。Caddy/Cloudflare/4B/模型/音频模块不修改；只重启必要的既有网页 Auth 容器（需结束通话）；源码及旧页面备份，异常回退。验证缺失/伪造/过期 Cookie、普通角色、原 owner cookie、跨 Origin、权限接口超时、正确管理员，真实 HTTP/WS gate 保留，无密钥输出。当前正式验收仍 P0 100/P1 100/P2 0/P3 0，整体50%；若 live AST/挂载与已验证基线不匹配则拒绝部署。
