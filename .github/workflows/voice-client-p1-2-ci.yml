@@ -692,3 +692,43 @@ jobs:
           path: ${{ runner.temp }}/unified-frontend.tar.gz
           if-no-files-found: error
           retention-days: 14
+
+  p3-native-voice-navigation:
+    if: github.head_ref == 'voice/p3-1-unified-mic-reliability'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify repository security before candidate preparation
+        run: bash voice-client/security/gdgs-scan.sh --repository
+      - name: Inspect exact previously deployed frontend, no rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import os,runpy
+          from pathlib import Path
+          m=runpy.run_path("voice-client/security/publish-unified-webui.py")
+          folder=Path(os.environ["RUNNER_TEMP"])/"p3-baseline"
+          folder.mkdir(mode=0o700)
+          m["obtain"](folder)
+          print("P3_PINNED_BASELINE_PASS")
+          PY
+          npm install --prefix "$RUNNER_TEMP/p3-parser" --ignore-scripts --no-audit --no-fund acorn@8.16.0 @jridgewell/trace-mapping@0.3.31
+          node voice-client/security/prepare-native-voice-navigation.cjs "$RUNNER_TEMP/p3-baseline/payload/build" "$RUNNER_TEMP/p3-navigation" "$RUNNER_TEMP/p3-parser"
+      - name: Scan exact single-chunk candidate before artifact upload
+        run: bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/p3-navigation"
+      - name: Report verified public replacement manifest only
+        run: cat "$RUNNER_TEMP/p3-navigation/manifest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-native-voice-navigation
+          path: ${{ runner.temp }}/p3-navigation/
+          if-no-files-found: error
+          retention-days: 14
