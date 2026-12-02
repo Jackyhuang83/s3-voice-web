@@ -564,7 +564,11 @@ jobs:
           for candidate in s3voice-unified-webui s3voice-reasoning-candidate; do
             mkdir "$RUNNER_TEMP/$candidate-scan"
             tar -xzf "$RUNNER_TEMP/$candidate.tar.gz" -C "$RUNNER_TEMP/$candidate-scan"
-            bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/$candidate-scan"
+            if [[ "$candidate" == s3voice-reasoning-candidate ]]; then
+              bash voice-client/security/gdgs-scan.sh --reasoning-directory "$RUNNER_TEMP/$candidate-scan"
+            else
+              bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/$candidate-scan"
+            fi
           done
           bash voice-client/security/gdgs-scan.sh --directory voice-client/voice-only-release
       - name: Retain unified UI candidate (not a production release)
