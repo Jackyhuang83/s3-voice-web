@@ -601,8 +601,16 @@ def test_caddy_adapter():
     source=(ROOT/"security"/"isolated-voice-ws.Caddyfile").read_text()
     candidate=patch_caddy(source)
     assert candidate.count(PROOF_HEADER)==2
-    assert candidate.index("request_header -"+PROOF_HEADER)<candidate.index("forward_auth ")
-    assert candidate.index("copy_headers")<candidate.index("reverse_proxy ")
+    # Match actual Caddy directives, not the explanatory header comment.
+    def directive(name):
+        matches=[i for i,line in enumerate(candidate.splitlines())
+                 if line.strip().startswith(name+" ")]
+        assert len(matches)==1, name
+        return matches[0]
+    strip=[i for i,line in enumerate(candidate.splitlines())
+           if line.strip()=="request_header -"+PROOF_HEADER]
+    assert len(strip)==1 and strip[0]<directive("forward_auth")
+    assert directive("forward_auth")<directive("copy_headers")<directive("reverse_proxy")
     assert candidate.replace("request_header -"+PROOF_HEADER+"\n            ","",1).replace(
         "X-S3-WS-Client>Client-Id "+PROOF_HEADER,"X-S3-WS-Client>Client-Id",1)==source
     try:
