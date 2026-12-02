@@ -1,6 +1,8 @@
 name: Voice P1-2 official XiaoZhi session, native Chrome playback (isolated)
 
 on:
+  # Explicit separate full-frontend candidate; not part of the voice-only release.
+  workflow_dispatch:
   pull_request:
     paths:
       - 'voice-client/**'
@@ -594,6 +596,9 @@ jobs:
           retention-days: 7
 
   unified-openwebui-full-build:
+    # Keep the full build and its own Gitleaks gate intact. No full frontend
+    # artifact is produced by the minimal voice-only PR/push workflow.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
