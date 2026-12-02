@@ -9,3 +9,11 @@ installed by the isolated build/test, with their own license notices retained:
 
 `voice-client` is isolated from Open WebUI, the existing browser Voice Input
 and the working text/image/search path. No production routes or services change.
+
+## Recorder
+
+- Source: https://github.com/xiangyuecn/Recorder
+- Pinned revision: `74180842defbcf1cf3c8bccabceb3cc0faed5b6f`
+- File: `src/recorder-core.js`, unchanged Git blob `2a5a5bc390e0a30cc08c74a8bf030ecd97f8a865`.
+- MIT: `RECORDER-MIT-LICENSE`, included in generated bundle.
+- Uses upstream capture, streaming SampleData/frame alignment and pause/resume/close. Configures TrafficImgUrl="" and no-op CLog before constructing a Recorder instance; no external analytics or raw diagnostics. See upstream realtime PCM example assets/runtime-codes/teach.realtime.encode_transfer_frame_pcm.js.
