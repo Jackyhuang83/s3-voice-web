@@ -309,7 +309,7 @@ def test_server(p):
     fake.LLMProvider=FakeOfficialProvider
     sys.modules[modname]=fake
     try:
-        hello=load_method(p[HELLO],"handleHelloMessage",{"json":json})
+        hello=load_method(p[HELLO],"handleHelloMessage",{"json":json,"TAG":"CI_ONLY"})
         shared=FakeOfficialProvider()
         def conn(sid, mode="nointent", remote=False):
             return SimpleNamespace(session_id=sid, websocket=WS(),
