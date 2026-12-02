@@ -297,6 +297,18 @@ jobs:
           npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
           npm ls --prefix voice-client --depth=0
 
+      - name: Verify official session adapter and existing WSS authorization gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/Jackyhuang83/s3-voice-4b-proxy/fba9f4a77a665842baade41f4c27637223e659ea/tools/ai/webui_auth.py" -o "$RUNNER_TEMP/original-webui-auth.py"
+          test "$(git hash-object "$RUNNER_TEMP/original-webui-auth.py")" = 6fbe982409e3cf1fefc4221304817d8ae7f7762b
+          python3 -B voice-client/security/publish-unified-login.py self-test --reference "$RUNNER_TEMP/original-webui-auth.py"
+          python3 -B - <<'PY'
+          import runpy, subprocess
+          m=runpy.run_path("voice-client/security/publish-unified-login.py")
+          subprocess.run(["node","--check","-"],input=m["APP"].encode(),check=True)
+          PY
       - name: Verify guarded unified publisher and native Caddy scoped live reload
         shell: bash
         run: |
