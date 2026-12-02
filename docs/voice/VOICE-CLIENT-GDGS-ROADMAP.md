@@ -171,3 +171,15 @@ V1 P1 已完成的浏览器音频验证和 PR #20～#23 权重保持不变，不
 **PR #24 同 PR 内增补**：现有 `measure-official-llm-edge-first-voice.py --compare-low`。读取运行容器内本地原生 YAML，仅对文档支持的精确型号测试，绝不显示私有模型 ID/地址/API Key、正文或推理；未识别型号时零 API 调用返回 BLOCKED；已由当前固定 XiaoZhi 版本自动应用同等禁思考规则的官方直连地址返回 ALREADY_APPLIED。其余最多两次小规模官方 SDK Chat Completions 流式调用（相同短输入、同一型号、每次至多 64 Token、零 SDK 重试、固定超时）：一轮原配置，一轮官方文档低推理参数；只输出两个首个 SSE/有效文本时间和初步性能对照。经第三方代理时标注 `RELAY_UNVERIFIED`，API 成功/变快**并不能证明代理严格应用了参数**。一次单样本 A/B 仅为候选筛选，非生产验收。
 
 **下一步依赖和验收**：官方文档白名单 + 本地语法/安全 CI → 用户单次授权隔离 A/B（可能计费）→ 根据对照选择已验证的官方版本与配置能力或已有快速模型方案；若缺少成熟兼容实现不准私自新增模型调用引擎。上线前明确在用实体 4B 是否共用该全局 LLM 配置，只对目标服务做备份/可逆发布；必须验证 ChatGPT WebUI 文字、图片、搜索、原有语音及 4B 不回归，最后才确认 iPhone 真机首帧指标。P0/P1/P2/P3 权重、8 PR、现有 PR #24 Draft、整体 50% 均不改变。
+
+
+## 11. 2026-12-02 网页推理强度：原生文字设置与语音会话级薄适配
+
+用户要求网页支持 Off、Low、Medium、High，文字与语音独立。继续原有 8 PR、阶段权重、P2-1 #24 Draft，不另设平行语音服务。生产已能连续聊天，保留其不可变版本。
+
+- 文字聊天：官方 Open WebUI v0.13.5 的 `src/lib/components/chat/Settings/Advanced/AdvancedParams.svelte` 已有 `reasoning_effort` 自定义输入，默认 Custom 初始化 medium。保留原生功能，不 fork、不重写，不直接改生产文字设置；实际接口支持档位仍需验证。
+- 语音：本地 YAML 模式下 XiaoZhi v0.9.8 的 `WebSocketServer` 为连接创建独立 `ConnectionHandler`，但共享 `self._llm`；`ConnectionHandler.chat` 调用现成 `LLMProvider.response(..., **kwargs)`，固定版目前未转发 reasoning_effort。官方主分支的实例 thinking 配置不是请求级/用户级控制。禁止修改共享 LLM 实例属性或全局 model_name，禁止把新选择写入共享 YAML；禁止为此启动完整 Manager。
+- 候选适配：优先使用官方 OpenAI SDK 已有 `reasoning_effort` 请求参数、现有 XiaoZhi 连接/消息处理器和标准 HTML select，增加必要的会话设置字段映射。只允许 Low/Medium/High，Off 映射 none 且仅在模型明确支持后开放；现有 A/B Low 2.153s vs 7.700s，仅单样本，relay 参数是否执行仍未确认。默认 Low 仅在本功能正式启用且后端确认时生效；旧版或非浏览器客户端不传字段时行为完全一致。未证明模式支持不得显示为已启用。
+- 依赖与验收：P2-1 官方能力及薄适配候选、无共享状态/跨会话泄漏的离线验证；P2-2 原 /webui/ 保护、当前运行镜像源码校验、受控备份/回退及真实请求能力门禁；P3-1 两会话独立、无效选项拒绝、语音 FIFO/Opus 旧回归；P3-2 实机一次验收和文字/4B 无回归。候选后端变动不得自动进入当前生产镜像，先验证授权浏览器会话和设备隔离。若缺少安全映射或上游实际支持，停止上线，不假称已实现四档。
+
+进度保持 P0 100% / P1 100% / P2 0% / P3 0%，整体 50%（既有正式验收口径）；新增功能未获正式生产验收。
