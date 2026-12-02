@@ -5,12 +5,14 @@ Only build under a new temporary directory; never writes production paths.
 Original provider, connection, hello/listen handlers and browser audio pipeline
 are retained; the delta is an opt-in session setting and SDK parameter mapping.
 """
+import argparse
 import ast
 import asyncio
 import hashlib
 import json
 from pathlib import Path
 import tempfile
+import tarfile
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -296,12 +298,59 @@ def test_server(p):
         {"type":"listen","state":"reasoning","session_id":"A","ok":True,"effective":"high"},
         {"type":"listen","state":"reasoning","session_id":"A","ok":False,"effective":"high"}]
     assert not b.websocket.messages and not device.websocket.messages
+    # Run the real hello handler with a fake official provider class.
+    # Physical clients omit the opt-in and must retain the original hello.
+    import types
+    modname="core.providers.llm.openai.openai"
+    prior=sys.modules.get(modname)
+    fake=types.ModuleType(modname)
+    class FakeOfficialProvider:
+        web_reasoning_modes=("low","medium","high")
+    fake.LLMProvider=FakeOfficialProvider
+    sys.modules[modname]=fake
+    try:
+        hello=load_method(p[HELLO],"handleHelloMessage",{"json":json})
+        shared=FakeOfficialProvider()
+        def conn(sid, mode="nointent", remote=False):
+            return SimpleNamespace(session_id=sid, websocket=WS(),
+                llm=shared, read_config_from_api=remote,
+                config={"selected_module":{"Intent":mode}},
+                welcome_msg={"type":"hello","session_id":sid},
+                logger=SimpleNamespace(bind=lambda **kw:SimpleNamespace(debug=lambda s:None)))
+        a0,b0,d0,remote=conn("A"),conn("B"),conn("4B"),conn("R",remote=True)
+        async def greet():
+            await hello(a0,{"features":{"s3voice_reasoning":True},"reasoning_effort":"high"})
+            await hello(b0,{"features":{"s3voice_reasoning":True},"reasoning_effort":"none"})
+            await hello(d0,{"features":{"mcp":False}})
+            await hello(remote,{"features":{"s3voice_reasoning":True},"reasoning_effort":"low"})
+        asyncio.run(greet())
+        assert a0.web_reasoning_effort=="high" and b0.web_reasoning_effort=="low"
+        assert a0.websocket.messages[0]["s3voice_reasoning"]["effective"]=="high"
+        assert b0.websocket.messages[0]["s3voice_reasoning"]["effective"]=="low"
+        assert d0.websocket.messages == [{"type":"hello","session_id":"4B"}]
+        assert not hasattr(d0,"web_reasoning_effort")
+        assert remote.websocket.messages[0]["s3voice_reasoning"] == {"modes":[],"effective":None}
+        assert shared.web_reasoning_modes==("low","medium","high")
+    finally:
+        if prior is None:
+            del sys.modules[modname]
+        else:
+            sys.modules[modname]=prior
     chat=method_ast(p[CONNECTION],"chat")
     assert "web_reasoning_effort" in [n.arg for n in chat.args.args]
     assert p[CONNECTION].count("**web_reasoning_kwargs,")==2
+    assert "web_reasoning_effort" in [n.arg for n in method_ast(p[CONNECTION],"_handle_function_result").args.args]
     print("VOICE_REASONING_OFFICIAL_SDK_SESSION_ISOLATION_PASS")
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--artifact", type=Path, help="new candidate archive under an existing temporary directory")
+    args=parser.parse_args()
+    if args.artifact is not None:
+        if args.artifact.exists() or not args.artifact.parent.is_dir():
+            raise ValueError("CANDIDATE_ARTIFACT_PATH_MUST_BE_NEW")
+        if args.artifact.suffixes[-2:] != [".tar", ".gz"]:
+            raise ValueError("CANDIDATE_ARCHIVE_SUFFIX")
     src=read_official()
     web={name:checked((ROOT/"reuse-route"/name).read_bytes(),sha) for name,sha in WEB.items()}
     server=patch_server(src)
@@ -320,6 +369,29 @@ def main():
             dest.write_text(source,encoding="utf8")
         subprocess.run(["node","--check",str(root/"web"/"audio-ui.mjs")],check=True)
         subprocess.run(["node","--test",str(ROOT/"test"/"reasoning-candidate.test.mjs")],check=True, env={**__import__("os").environ,"VOICE_REASONING_CANDIDATE":str(root/"web"/"audio-ui.mjs")})
+        manifest = {
+            "candidate_only": True,
+            "upstream_commit": UPSTREAM,
+            "official_original_blobs": OFFICIAL,
+            "browser_original_blobs": WEB,
+            "candidate_blobs": {
+                str(file.relative_to(root)): blob(file.read_bytes())
+                for file in sorted(root.rglob("*")) if file.is_file()
+            },
+            "enable_only_after_verified_api_capabilities": {
+                "web_reasoning_modes": ["low"],
+                "medium_high_none": "disabled unless independently verified",
+            },
+            "requires_reviewed_server_release_and_rollback": True,
+        }
+        (root/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
+        if args.artifact is not None:
+            # Candidate package contains source overlays and manifest only.
+            # The stable checkout and all production paths remain unchanged.
+            with tarfile.open(args.artifact,"x:gz") as archive:
+                for item in ("server","web","manifest.json"):
+                    archive.add(root/item, arcname=item)
+            print("VOICE_REASONING_CANDIDATE_ARCHIVE_PASS")
         # No separate runtime, no Docker operation, no live configuration.
     print("VOICE_REASONING_CANDIDATE_ONLY_PASS")
 
