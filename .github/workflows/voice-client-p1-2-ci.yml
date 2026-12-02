@@ -759,3 +759,61 @@ jobs:
           node --check "$RUNNER_TEMP/mic-candidate/audio-ui.mjs"
           VOICE_MIC_CANDIDATE="$RUNNER_TEMP/mic-candidate/audio-ui.mjs" node --test voice-client/test/mic-recovery.test.mjs
           bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/mic-candidate"
+
+  p3-recorder-upstream:
+    if: github.head_ref == 'voice/p3-recorder-upstream' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Strict repository and pinned upstream identity gate
+        run: |
+          bash voice-client/security/gdgs-scan.sh --repository
+          test "$(git hash-object voice-client/vendor/recorder-core.js)" = '2a5a5bc390e0a30cc08c74a8bf030ecd97f8a865'
+          test "$(git hash-object voice-client/vendor/RECORDER-MIT-LICENSE)" = '17a8439c3cb179b548486491c246d58ba8e8e40e'
+      - name: Generate and scan exact one-file candidate
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/recorder-scan"
+          python3 -B voice-client/security/prepare-recorder-candidate.py --output "$RUNNER_TEMP/recorder-scan/audio-ui.mjs"
+          python3 -B voice-client/security/publish-mic-recovery.py --help >/dev/null
+          node --check "$RUNNER_TEMP/recorder-scan/audio-ui.mjs"
+          bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/recorder-scan"
+      - uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+      - name: Real Chrome, native microphone, pinned Recorder and two-turn Opus sessions
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix voice-client --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/recorder-test-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chrome || command -v chromium || true)"
+          test -n "$CHROME_PATH"
+          export RECORDER_TEST_ROOT="$RUNNER_TEMP/recorder-test-site"
+          export PLAYWRIGHT_ROOT="$RUNNER_TEMP/recorder-test-tools"
+          mkdir -p "$RECORDER_TEST_ROOT/webui" "$RECORDER_TEST_ROOT/vendor"
+          cp "$RUNNER_TEMP/recorder-scan/audio-ui.mjs" "$RECORDER_TEST_ROOT/webui/"
+          cp voice-client/legacy/audio-opus.mjs "$RECORDER_TEST_ROOT/webui/"
+          cp voice-client/node_modules/libopus-wasm/dist/index.js "$RECORDER_TEST_ROOT/vendor/libopus-wasm.js"
+          cp -R voice-client/node_modules/libopus-wasm/dist/generated "$RECORDER_TEST_ROOT/vendor/"
+          python3 -m http.server 18764 --bind 127.0.0.1 --directory "$RECORDER_TEST_ROOT" >/tmp/recorder-ci-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:18764/webui/audio-ui.mjs -o /dev/null; then break; fi
+            sleep 0.2
+          done
+          timeout 110s node voice-client/test/recorder-browser-test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s3voice-recorder-one-file-candidate
+          path: ${{ runner.temp }}/recorder-scan/audio-ui.mjs
+          if-no-files-found: error
+          retention-days: 14
