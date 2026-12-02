@@ -734,3 +734,28 @@ jobs:
           path: ${{ runner.temp }}/p3-navigation/
           if-no-files-found: error
           retention-days: 14
+
+  p3-mic-recovery:
+    if: github.head_ref == 'voice/p3-1-mic-capture-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify history and source safety
+        run: bash voice-client/security/gdgs-scan.sh --repository
+      - name: Generate exact minimal candidate and test microphone recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/mic-candidate"
+          python3 -B voice-client/security/prepare-mic-recovery.py --output "$RUNNER_TEMP/mic-candidate/audio-ui.mjs"
+          python3 -B voice-client/security/publish-mic-recovery.py --help >/dev/null
+          node --check "$RUNNER_TEMP/mic-candidate/audio-ui.mjs"
+          VOICE_MIC_CANDIDATE="$RUNNER_TEMP/mic-candidate/audio-ui.mjs" node --test voice-client/test/mic-recovery.test.mjs
+          bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/mic-candidate"
