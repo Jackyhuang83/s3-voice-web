@@ -28,6 +28,7 @@ function fixture(){
   const ws={readyState:1,send(raw){sends.push(JSON.parse(raw));}};
   const sandbox={
     document:{getElementById:id=>elements.get(id),addEventListener(){}},
+    setTimeout:()=>1,clearTimeout:()=>{},
     WebSocket:{OPEN:1},localStorage:{
       getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)
     },
