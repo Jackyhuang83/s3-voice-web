@@ -43,8 +43,8 @@ def main():
     need(os.geteuid()==0,"ROOT_REQUIRED")
     for path in (m["PRIVATE"],m["BACKUPS"]):
         need(path.is_dir() and not path.is_symlink() and path.stat().st_uid==0 and not path.stat().st_mode&0o077,"PRIVATE_PATH")
-    old=g["baseline"]().encode()
-    new=g["patch"](old.decode()).encode()
+    old=g["patch"](g["baseline"]()).encode()
+    new=g["patch_clock"](old.decode()).encode()
     need(old!=new,"EMPTY_PATCH")
     lock=m["PRIVATE"]/"unified-ui-release.lock"
     need(not lock.is_symlink(),"LOCK_SYMLINK")
@@ -54,7 +54,7 @@ def main():
         root=m["get_index"]();voice=m["old_voice"]();baseline=m["probe"]()
         m["require_routes"](baseline,root,voice,"SAMEORIGIN")
         if a.mode=="rollback":
-            for state in sorted(m["BACKUPS"].glob("mic-recovery-*/state.json"),reverse=True):
+            for state in sorted(m["BACKUPS"].glob("mic-clock-recovery-*/state.json"),reverse=True):
                 meta=json.loads(m["regular"](state))
                 if meta.get("state") in ("publishing","published"):
                     restore(state.parent,meta,root,voice,baseline,ids,old,new)
@@ -67,7 +67,7 @@ def main():
             need(r.returncode==0 and b"GDGS_GITLEAKS_CANDIDATE_PASS" in r.stdout,"CANDIDATE_SECURITY_GATE")
         say("CANDIDATE_SECURITY_PASS")
         m["assert_ids"](ids)
-        folder=m["BACKUPS"]/("mic-recovery-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+        folder=m["BACKUPS"]/("mic-clock-recovery-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
         folder.mkdir(mode=0o700)
         m["private_write"](folder/"original.mjs",old)
         meta={"state":"publishing","old":m["sha"](old),"new":m["sha"](new)}
