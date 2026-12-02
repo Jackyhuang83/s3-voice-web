@@ -117,7 +117,11 @@ try:
         line=row.get("StartLine")
         if type(line) is not int or not 0<line<=100000000:
             line=0
-        print("GDGS_GITLEAKS_LOCATION scope="+os.environ["GDGS_SCOPE"]+" rule="+rule+" path_sha256="+path_id+" commit="+commit+" line="+str(line))
+        columns=[]
+        for name in ("StartColumn","EndColumn","EndLine"):
+            v=row.get(name)
+            columns.append(str(v) if type(v) is int and 0<=v<=100000000 else "0")
+        print("GDGS_GITLEAKS_LOCATION scope="+os.environ["GDGS_SCOPE"]+" rule="+rule+" path_sha256="+path_id+" commit="+commit+" line="+str(line)+" start_col="+columns[0]+" end_col="+columns[1]+" end_line="+columns[2])
     prefix="GDGS_GITLEAKS_"+os.environ["GDGS_SCOPE"]
     print(prefix+"_FINDINGS_COUNT="+str(len(rows)))
     for rule,count in sorted(counts.items()):
