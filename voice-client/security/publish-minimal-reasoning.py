@@ -347,6 +347,38 @@ def main():
         compile(PROBE,"private-mode-probe","exec")
             assert MODES==("low","medium","high","none")
         assert digest(None) is None and digest(b"")!=digest(None)
+        # Exercise the same private backup and rollback file operations with
+        # synthetic local files only. No Docker, network or credentials.
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            old={"web-index.html":b"before","caddy":b"old route",
+                 "auth":b"old auth","helper":None,"server-0":b"old server",
+                 "config":b"old config","policy":None}
+            new={k:b"new" for k in old}
+            live=old.copy()
+            t={k:(lambda n=k:live[n],lambda v,n=k:live.__setitem__(n,v)) for k in old}
+            voice={"index.html":old["web-index.html"]}
+            meta=private_backups(folder,old,new,"fixture",{}, {},voice)
+            assert read_backups(folder,meta,"old")==old
+            assert read_backups(folder,meta,"new")==new
+            # Simulate a failure mid-transaction, then restore original bytes.
+            apply_group(t,new,["server-0","config","policy"])
+            apply_group(t,new,["helper","auth"])
+            from unittest.mock import patch
+            with patch.dict(globals(),{"dock":lambda *a,**kw:b"",
+                                       "restart":lambda *a:None,
+                                       "ready":lambda:None,
+                                       "route_smoke":lambda *a:None}), \
+                 patch.dict(m,{"old_voice":lambda:{"index.html":live["web-index.html"]}}):
+                restore(folder,meta,t,True)
+            assert live==old and meta["state"]=="rolled_back"
+            p=folder/"private-fixture"
+            host_write(p,b"dummy",0o600)
+            assert p.stat().st_mode&0o777==0o600
+            host_write(p,b"next",0o600)
+            assert p.stat().st_mode&0o777==0o600
+            host_write(p,None)
+            assert not p.exists()
         say("SELF_TEST_PASS");return
     os.umask(0o077)
     need(os.geteuid()==0,"ROOT_REQUIRED")
