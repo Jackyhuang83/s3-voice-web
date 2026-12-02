@@ -254,3 +254,9 @@ P2 #24/#25 已合并；用户提供生产 MINIMAL_RELEASE_PRODUCTION_INCREMENT_P
 | P3-3（计划 #28） | 6% | P3-2 后复用已有日志及官方分句/TTS/LLM 能力，定位真实 Low 首帧耗时，不为低概率问题新增模块 | 手机真实语音首段延迟测量，目标 <5s；未达标如实记录并停止无收益变更，用户认可后才能调整验收 |
 
 官方搜索文档固定提交 8f2dda09cf18f1c1ece0f906eee4cc2fabb7fb58 的 docs/web-search-integration.md，插件 plugins_func/functions/web_search.py 支持 metaso/tavily/serply；当前推理候选 hello 仅允许 nointent，开启 function_call 不能直接上线，必须验证会话独立和推理参数传递。既有前端全量构建安全阻断继续保留，禁止为本次 UI 修复放行未扫描产物。仅在核对真实已部署构建并确认最小增量可复现、安全扫描通过时发布。未获新维护授权不重启共用小智服务。保持原统一登录、Cloudflare Access、文字搜索和图片不变。
+
+## 17. P3-1 实机回归失败后的集中纠正
+
+#26 已合并且生产单文件发布通过，但用户在顶层页面也重复报告 Hello 成功、0 帧/0% 输入；另有一次真实 207 帧上行、78 帧错误提示下行、34.3s 首帧。不能将导航改动当作修复麦克风。P3-1 原7%保持未验收；由于 #26 已合并，追加一个纠正 PR（P3 共4 PR，整体10 PR），不增加权重。P3-2 搜索、P3-3 性能仍各7/6%。整体80%。
+
+纠正范围：复用现有浏览器原生 AudioContext/MediaStream/AudioWorklet、原 Opus 与 FIFO；参考 https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/state 和 https://bugs.webkit.org/show_bug.cgi?id=273511。严查 running、音轨状态、首个本地 PCM 帧后才建立 WS；限时恢复一次，仍失败释放资源并仅显示本地状态枚举。禁止重新实现编解码、改变后台停止规则或关闭回声消除。先合成故障测试、现有真实 Chrome CI、安全扫描；生产最小单静态文件替换、原始指纹、可回退；真实 iPhone 验收前不计分。没有生产会话日志，LLM stream exception 的具体原因未知；搜索和延迟任务暂不启动部署。#26 导航保留，不再反复要求用户试旧入口。
