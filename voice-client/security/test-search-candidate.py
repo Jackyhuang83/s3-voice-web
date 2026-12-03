@@ -17,7 +17,8 @@ m=runpy.run_path(str(HERE/"prepare-search-candidate.py"))
 g=m["g"]
 assert version("ddgs")=="9.14.4"
 from ddgs import DDGS
-assert callable(DDGS.text)
+with DDGS(timeout=5) as search_client:
+    assert callable(search_client.text)
 old=g["patch_server"](g["read_official"]())
 new=m["patch_search"](old)
 PIN={
