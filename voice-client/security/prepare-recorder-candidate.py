@@ -166,11 +166,79 @@ async function openVoice() {''')
         '''  if (state.ctx) closeRecorderContext(state.ctx);''')
     return "/* Pinned upstream Recorder MIT notice\n"+license+"\n*/\n"+core+"\n;\n"+x
 
+def wake_lock_candidate():
+    """Only connect the official screen lock API to the existing call lifecycle."""
+    x=candidate()
+    x=r(x,'async function openVoice() {','''// BEGIN NATIVE SCREEN WAKE LOCK (foreground voice session only)
+async function requestVoiceWakeLock(state) {
+  if (current !== state || state.cancelled || !state.ready || document.hidden ||
+      state.wakeLockStatus) return;
+  if (typeof navigator.wakeLock?.request !== "function") {
+    state.wakeLockStatus = "unsupported";
+    return;
+  }
+  state.wakeLockStatus = "pending";
+  try {
+    const sentinel = await navigator.wakeLock.request("screen");
+    // A permission response may arrive after stop/logout/background/new call.
+    if (current !== state || state.cancelled || !state.ready || document.hidden) {
+      await sentinel.release();
+      return;
+    }
+    state.screenWakeLock = sentinel;
+    state.wakeLockStatus = sentinel.released ? "released" : "active";
+    sentinel.addEventListener("release", () => {
+      if (state.screenWakeLock === sentinel) {
+        state.screenWakeLock = null;
+        state.wakeLockStatus = "released";
+      }
+      // Respect OS power-saving decisions; do not keep forcing a new lock.
+    }, {once:true});
+  } catch {
+    if (current === state && !state.cancelled) state.wakeLockStatus = "unavailable";
+  }
+}
+function releaseVoiceWakeLock(state) {
+  const sentinel = state.screenWakeLock;
+  state.screenWakeLock = null;
+  state.wakeLockStatus = "released";
+  if (sentinel && !sentinel.released) {
+    // Native release is independent of the microphone and must not block stop.
+    try { void sentinel.release().catch(()=>{}); } catch {}
+  }
+}
+// END NATIVE SCREEN WAKE LOCK
+async function openVoice() {''')
+    x=r(x,'''    (state.received ? " · 收到音频 " + state.received + " 帧" : "");''',
+        '''    (state.received ? " · 收到音频 " + state.received + " 帧" : "") +
+    (state.ready ? ({
+      pending:" · 屏幕常亮申请中", active:" · 屏幕常亮",
+      released:" · 屏幕常亮已释放", unavailable:" · 屏幕常亮不可用",
+      unsupported:" · 浏览器不支持常亮"
+    }[state.wakeLockStatus] || "") : "");''')
+    x=r(x,'''        state.ready = true;
+        state.sessionId = message.session_id;''',
+        '''        state.ready = true;
+        void requestVoiceWakeLock(state);
+        state.sessionId = message.session_id;''')
+    x=r(x,'''  state.cancelled = true;
+  state.ready = false;''',
+        '''  state.cancelled = true;
+  state.ready = false;
+  releaseVoiceWakeLock(state);''')
+    # Keep the existing visibilitychange stop policy. The browser can also
+    # navigate away via pagehide; do not retain a lock on a cached page.
+    x=r(x,'''document.addEventListener("visibilitychange",()=>{''',
+        '''window.addEventListener("pagehide",()=>{ if(current) stopVoice(current); });
+document.addEventListener("visibilitychange",()=>{''')
+    return x
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--wake-lock",action="store_true")
     a=p.parse_args()
-    a.output.write_text(candidate(),encoding="utf8")
+    a.output.write_text(wake_lock_candidate() if a.wake_lock else candidate(),encoding="utf8")
     print("P3_RECORDER_PINNED_ONE_FILE_CANDIDATE_PASS")
 
 if __name__=="__main__":
