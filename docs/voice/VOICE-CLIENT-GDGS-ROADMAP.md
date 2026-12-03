@@ -268,3 +268,24 @@ P2 #24/#25 已合并；用户提供生产 MINIMAL_RELEASE_PRODUCTION_INCREMENT_P
 依据 WebKit #263627 的真实报告（running 但 currentTime 不推进）及 Web Audio API 的 currentTime 定义，复用原生 suspend/resume，仅在首帧等待失败且时钟未推进时限时尝试一次；有时钟推进则保留原生 source 重连。失败只显示固定 clock 状态枚举，释放资源，不发送音频。保持原 #27 的帧门禁、Opus、FIFO、后台停止、权限、登录和模型不变。现有生成器和发布器增量复用，回退必须精确恢复 #27 生产文件。模拟时钟停滞/恢复、持续失败及原有正常路径、安全扫描后才可发布。真实 iPhone 验收仍独立；若仍失败停止盲目迭代，保留回退并依据状态证据重审成熟采集路径，不自研替代音频栈。
 
 P3 调整为最多5个 PR：#26、#27、本次纠正（预计#28）共同占7%，搜索（预计#29）7%，延迟（预计#30）6%。整体共11 PR，权重不变；不再扩展 P3 PR 数量。后端及 Cloudflare 不修改。来源：https://bugs.webkit.org/show_bug.cgi?id=263627 、 https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/currentTime 。
+
+## 19. 真实 clock:stalled 复现后的成熟采集组件选型（2026-12-03）
+
+#28 的模拟、扫描和生产发布已通过，但真实用户 running/live/clock:stalled、0 帧，原生 suspend/resume 未使 PCM 恢复。停止在旧采集实现上叠加补丁；用户明确采用成熟组件。正式进度80%。
+
+### 重新冻结路线图（总权重100%）
+
+| 阶段 | PR/交付 | 权重 | 依赖及验收 |
+| --- | --- | ---: | --- |
+| P0 | 已完成原有审计 PR | 15% | 既有验收不变 |
+| P1 | 已完成原有客户端 PR | 35% | 既有验收不变 |
+| P2 | 已完成原有接入 PR | 30% | 既有验收不变 |
+| P3 | #26/#27/#28 已合并；#29 成熟采集替换，共4 PR | 7% | #29 上游版本及许可证、精确候选、真实 Chrome 假麦克风重复采集、默认和兼容路径、Opus 60ms、两轮回归、隐私/安全、回退均通过；实机稳定性独立验收 |
+| P4 | #30 语音联网搜索、#31 响应时延，共2 PR | 13%（7%+6%） | P3 验收后，复用成熟搜索功能；真实搜索及正常语音首段端到端目标5s的可复现测试 |
+
+### #29 选型和约束
+
+- 采用 xiangyuecn/Recorder MIT，固定提交 74180842defbcf1cf3c8bccabceb3cc0faed5b6f，src/recorder-core.js blob 2a5a5bc390e0a30cc08c74a8bf030ecd97f8a865。来源 https://github.com/xiangyuecn/Recorder 。上游默认 MediaRecorder WebM PCM，不支持时 ScriptProcessor（默认 Worklet 关闭；无 ScriptProcessor 才走 Worklet）；自带 SampleData 帧对齐及 pause/resume。iOS 资源生命周期、音频上下文管理在上游有明确实现。复用 upstream 实时 PCM 示例 assets/runtime-codes/teach.realtime.encode_transfer_frame_pcm.js。
+- 原生 getUserMedia 保留权限和原 AEC/noiseSuppression/channelCount 约束，使用 Recorder 官方 sourceStream/runningContext API，把采集图及重采样交给上游；Opus、TTS FIFO、会话协议、推理、认证、生产路由不变。只接通已有 frame 回调。禁止使用自研采样或盲目继续修补旧图。必须在启动前证明 PCM 帧与播放时钟推进，关闭后释放录音并确认播放上下文关闭。
+- 上游默认 TrafficImgUrl 在实例构造时使用；严格通过官方配置置空并关闭 CLog，禁止第三方统计、录音存储、原始身份和日志。上游原文件按 Git blob 校验；附 MIT 许可证；原样源文件与生成发布候选均严格扫描，禁止绕过。单文件候选可与 #28 原字节对比和回退。
+- 先隔离 CI，真实 Chrome 假设备测试不是 iOS 实机验收；目前无法证明 Recorder 消除 WebKit 底层时钟缺陷。生产发布必须等全部门禁通过，若仍故障不再盲目扩 PR；以用户批准的成熟替换为唯一改动。
