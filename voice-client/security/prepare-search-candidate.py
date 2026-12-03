@@ -19,7 +19,9 @@ ADAPTER_SOURCE='''"""Private browser-session DDGS adapter for the existing XiaoZ
 import asyncio
 import json
 import logging
-from importlib.metadata import version, PackageNotFoundError
+import subprocess
+import tempfile
+from pathlib import Path
 from core.providers.tools.base import ToolType, ToolDefinition, ToolExecutor
 from core.providers.tools.unified_tool_manager import ToolManager
 from core.providers.tools.unified_tool_handler import UnifiedToolHandler
@@ -50,21 +52,42 @@ def available(conn):
         return False
     try:
         from core.providers.llm.openai.openai import LLMProvider
-        from ddgs import DDGS
-        return (isinstance(conn.llm,LLMProvider) and version("ddgs")=="9.14.4"
-                and callable(DDGS))
-    except (ImportError,PackageNotFoundError,AttributeError):
+        return isinstance(conn.llm,LLMProvider) and Path(SEARCH_PYTHON).is_file()
+    except (ImportError,AttributeError,OSError):
         return False
 
-def _search(query):
+SEARCH_PYTHON="/opt/xiaozhi-esp32-server/data/.s3voice-web-search-venv/bin/python"
+# Query is stdin, not process arguments; do not inherit application secrets.
+# DDGS and its dependencies exist only inside this dedicated interpreter.
+WORKER="""import contextlib,io,json,logging,sys
+from importlib.metadata import version
+from importlib.util import find_spec
+logging.disable(logging.CRITICAL)
+assert version("ddgs")=="9.14.4" and find_spec("libp2p") is None
+with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
     from ddgs import DDGS
-    from urllib.request import getproxies
-    proxies=getproxies()
-    # Official DDGS API, matching Open WebUI's existing DDGS search path.
-    # No fetching arbitrary URLs or web page contents.
-    with DDGS(proxy=proxies.get("https") or proxies.get("http"),timeout=5) as ddgs:
-        rows=ddgs.text(query,safesearch="moderate",max_results=3,backend="auto")
-    return rows
+    query=sys.stdin.read(241)
+    assert 1<=len(query)<=240
+    with DDGS(timeout=5) as client:
+        rows=client.text(query,safesearch="moderate",max_results=3,backend="auto")
+    rows=[{"title":str(r.get("title") or "")[:180],
+           "href":str(r.get("href") or "")[:1001],
+           "body":str(r.get("body") or "")[:500]} for r in rows[:3] if isinstance(r,dict)]
+print(json.dumps(rows,ensure_ascii=True))
+"""
+
+def _search(query):
+    with tempfile.TemporaryDirectory(prefix="s3voice-ddgs-") as home:
+        proc=subprocess.run([SEARCH_PYTHON,"-I","-B","-c",WORKER],
+            input=query.encode("utf-8"),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            env={"PATH":"/usr/bin:/bin","HOME":home,"LANG":"C.UTF-8"},
+            cwd=home,timeout=12,check=True)
+        if len(proc.stdout)>32768:
+            raise ValueError("SEARCH_OUTPUT_LIMIT")
+        rows=json.loads(proc.stdout)
+        if not isinstance(rows,list):
+            raise ValueError("SEARCH_OUTPUT_FORMAT")
+        return rows
 
 def _result(rows):
     from urllib.parse import urlsplit
@@ -109,7 +132,7 @@ class SearchExecutor(ToolExecutor):
         if not isinstance(query,str) or not 1<=len(query.strip())<=240:
             return ActionResponse(Action.REQLLM,FAILURE)
         try:
-            rows=await asyncio.wait_for(asyncio.to_thread(_search,query.strip()),timeout=8)
+            rows=await asyncio.wait_for(asyncio.to_thread(_search,query.strip()),timeout=14)
             return ActionResponse(Action.REQLLM,_result(rows))
         except Exception:
             # No exception text, query, result, credential or URL logging.
