@@ -825,3 +825,39 @@ jobs:
           path: ${{ runner.temp }}/wake-lock-scan/audio-ui.mjs
           if-no-files-found: error
           retention-days: 14
+
+  p4-upstream-search:
+    if: github.head_ref == 'voice/p4-upstream-search' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Strict source and history gate
+        run: bash voice-client/security/gdgs-scan.sh --repository
+      - name: Verify published DDGS version in isolated environment
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ddgs-ci"
+          "$RUNNER_TEMP/ddgs-ci/bin/python" -m pip install --disable-pip-version-check 'ddgs==9.14.4'
+          "$RUNNER_TEMP/ddgs-ci/bin/python" -m pip check
+      - name: Generate and scan exact upstream candidate
+        run: |
+          set -euo pipefail
+          python -B voice-client/security/prepare-search-candidate.py --output "$RUNNER_TEMP/voice-search-candidate"
+          bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/voice-search-candidate"
+      - name: Native tool-manager dispatch, web-only isolation, source format and reasoning
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ddgs-ci/bin/python" -B voice-client/security/test-search-candidate.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-voice-search-candidate
+          path: ${{ runner.temp }}/voice-search-candidate
+          if-no-files-found: error
+          retention-days: 7
