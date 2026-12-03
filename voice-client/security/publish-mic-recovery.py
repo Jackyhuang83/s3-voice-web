@@ -38,13 +38,22 @@ def restore(folder,meta,root,voice,baseline,ids,old,new):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("mode",choices=("publish","rollback"))
-    p.add_argument("--recorder",action="store_true",help="publish or roll back pinned Recorder candidate")
+    group=p.add_mutually_exclusive_group()
+    group.add_argument("--recorder",action="store_true",help="publish or roll back pinned Recorder candidate")
+    group.add_argument("--wake-lock",action="store_true",help="publish or roll back native foreground screen wake lock")
     a=p.parse_args()
     os.umask(0o077)
     need(os.geteuid()==0,"ROOT_REQUIRED")
     for path in (m["PRIVATE"],m["BACKUPS"]):
         need(path.is_dir() and not path.is_symlink() and path.stat().st_uid==0 and not path.stat().st_mode&0o077,"PRIVATE_PATH")
-    if a.recorder:
+    if a.wake_lock:
+        recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
+        old=recorder["candidate"]().encode()
+        new=recorder["wake_lock_candidate"]().encode()
+        prefix="voice-wake-lock-"
+        global say
+        say=lambda s: print("P4_WAKE_LOCK_"+s,flush=True)
+    elif a.recorder:
         recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
         old=recorder["previous"]().encode()
         new=recorder["candidate"]().encode()
@@ -92,7 +101,7 @@ def main():
             raise
         say("ONE_FILE_PRODUCTION_PASS")
         say("CONTAINERS_AND_OTHER_VOICE_FILES_UNCHANGED_PASS")
-        say("REAL_MIC_ACCEPTANCE_PENDING")
+        say("REAL_SCREEN_ACCEPTANCE_PENDING" if a.wake_lock else "REAL_MIC_ACCEPTANCE_PENDING")
 
 if __name__=="__main__":
     try: main()
