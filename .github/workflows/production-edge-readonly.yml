@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/production-edge-readonly.yml'
       - 'docs/PRODUCTION-EDGE-ACCEPTANCE.md'
+      - 'docs/P3-2-LIVE-ACCEPTANCE.md'
   push:
     branches: [main]
     paths:
@@ -30,7 +31,7 @@ jobs:
           echo "PRODUCTION_EDGE_DNS_PASS"
 
           # Do not use -L; never follow a private Access login.
-          for path in /webui/ /webui/api/models /webui/api/session /webui/api/chat; do
+          for path in / /_app/immutable/ /api/v1/auths/signin /openai/models /webui/ /webui/api/models /webui/api/session /webui/api/chat; do
             header_file="$(mktemp)"
             trap 'rm -f "$header_file"' EXIT
             status="$(curl --proto '=https' --connect-timeout 12 --max-time 28 \

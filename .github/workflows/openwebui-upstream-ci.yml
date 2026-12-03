@@ -5,6 +5,8 @@ on:
     paths:
       - 'deploy/openwebui/**'
       - '.github/workflows/openwebui-upstream-ci.yml'
+      - 'docs/ONE-LOGIN-VPS-PILOT.md'
+      - 'docs/P3-2-LIVE-ACCEPTANCE.md'
   push:
     branches:
       - 'main'
@@ -29,6 +31,7 @@ jobs:
             .services["open-webui"].environment.DATABASE_POOL_SIZE == "8"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_CACHE_SIZE == "-2000"
             and .services["open-webui"].environment.DATABASE_SQLITE_PRAGMA_MMAP_SIZE == "0"
+            and .services["open-webui"].environment.OPENAI_API_BASE_URL == "https://opt.vpsnat.com/v1"
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_WEB_LOADER == "True"
             and .services["open-webui"].environment.BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL == "True"
           '
@@ -51,14 +54,247 @@ jobs:
           awk '/^\x60\x60\x60bash$/ && !seen { seen=1; next } seen && /^\x60\x60\x60$/ { exit } seen { print }' docs/ONE-LOGIN-VPS-PILOT.md > /tmp/s3-voice-pilot-syntax.sh
           test -s /tmp/s3-voice-pilot-syntax.sh
           bash -n /tmp/s3-voice-pilot-syntax.sh
-          grep -Fq 'commit=8a77faf6dc8b777b34dde459e2f47804988ec39d' /tmp/s3-voice-pilot-syntax.sh
+          grep -Fq 'commit=2d71b2ec2b42db040d26ce05af5c2f135c0681dd' /tmp/s3-voice-pilot-syntax.sh
           grep -Fq 'PILOT_COMPATIBILITY_PREFLIGHT_PASS' /tmp/s3-voice-pilot-syntax.sh
           grep -Fq 'PILOT_NEW_CONTAINER_STOPPED_ON_FAILED_GATE' /tmp/s3-voice-pilot-syntax.sh
           ! grep -Eq 'CGROUP_SWAP_CONTROLLER_UNAVAILABLE|NEED_3_GIB_AVAILABLE_RAM|NEED_768_MIB_EXISTING_FREE_SWAP|POST_START_SWAP_USAGE_INCREASE_ABOVE_256_MIB' /tmp/s3-voice-pilot-syntax.sh
           echo OFFICIAL_PILOT_OPERATOR_COMMAND_SYNTAX_PASS
+      - name: Read-only Web Search failure diagnostic syntax, privacy, and scope
+        run: |
+          bash -n deploy/openwebui/read-only-search-error-diagnostic.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast
+          import re
+          s=Path('deploy/openwebui/read-only-search-error-diagnostic.sh').read_text()
+          blocks=re.findall(r"<<'PY'\n(.*?)\nPY",s,re.S)
+          assert len(blocks)==2
+          for block in blocks: ast.parse(block)
+          for required in ("mode=ro", "PRAGMA query_only=ON", "docker','logs", "WEB_SEARCH_DIAG_COMPLETE_READ_ONLY_PASS"):
+              assert required in s, required
+          forbidden=[
+              r'(?m)^\s*docker\s+(?:restart|stop|kill|rm|run|compose\s+up)\b',
+              r'(?m)^\s*sqlite3\s+.*\b(?:UPDATE|INSERT|DELETE|DROP)\b',
+              r'(?m)^\s*curl\s+.*\bPOST\b',
+              r'(?m)^\s*print\([^)]*(?:password|api_key|secret|token|query_text)\b',
+          ]
+          for p in forbidden: assert not re.search(p,s,re.I),p
+          print("P3_2_WEB_SEARCH_READ_ONLY_DIAG_STATIC_PASS")
+          PY
+      - name: Validate read-only browser voice diagnosis without probing production
+        run: |
+          bash -n deploy/openwebui/read-only-voice-stage-diagnostic.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast, re
+          data=Path('deploy/openwebui/read-only-voice-stage-diagnostic.sh').read_text()
+          blocks=re.findall(r"<<'PY'\n(.*?)\nPY",data,re.S)
+          assert len(blocks)==2, len(blocks)
+          for item in blocks: ast.parse(item)
+          for item in ("mode=ro", "PRAGMA query_only=ON", "audio.stt.engine",
+                       "audio.tts.engine", "docker','logs", "VOICE_DIAG_COMPLETE_READ_ONLY_PASS"):
+              assert item in data, item
+          assert not re.search(r'\bdocker\s+(?:restart|stop|kill|rm|run)\b',data)
+          assert not re.search(r'\b(?:UPDATE|INSERT|DELETE)\s+config\b',data,re.I)
+          print("P3_2_VOICE_STAGE_READ_ONLY_DIAG_SYNTAX_PASS")
+          PY
+      - name: Read-only existing call artifact diagnosis syntax and privacy gate
+        run: |
+          bash -n deploy/openwebui/read-only-existing-call-artifacts.sh
+          python3 - <<'PY'
+          import ast
+          import re
+          from pathlib import Path
+          s=Path('deploy/openwebui/read-only-existing-call-artifacts.sh').read_text()
+          payload=s.split("<<'PY'\n",1)[1].rsplit("\nPY",1)[0]
+          ast.parse(payload)
+          for check in ("CALL_FORENSIC_READ_ONLY_PASS", "transcript_nonempty", "wav_container_mp4_mismatch",
+                        "AGGREGATED_ONLY_NOT_PER_SESSION", "startswith(b'RIFF')", "'audio'/'transcriptions'"):
+              assert check in s,check
+          for forbidden in (r'\bdocker\s+(?:restart|stop|kill|rm|run|compose\s+up)\b',
+                            r'\b(?:unlink|rename|remove|write_bytes|write_text)\(',
+                            r'\bprint\(\s*(?:audio|transcript|text|data)\s*\)'):
+              assert not re.search(forbidden,s,re.I),forbidden
+          print("P3_2_EXISTING_CALL_ARTIFACTS_PRIVACY_STATIC_PASS")
+          PY
+      - name: P3-2 official live probe is syntax-valid but never executed on CI
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast
+          content = Path('docs/P3-2-LIVE-ACCEPTANCE.md').read_text()
+          block = content.split('~~~bash\n', 1)[1].split('\n~~~', 1)[0]
+          script = block.split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+          ast.parse(script)
+          assert '/openai/responses' in script
+          assert '127.0.0.1:18081' in script
+          assert 'api/v1/auths/signin' in script
+          assert 'https://opt.vpsnat.com/v1' in Path('deploy/openwebui/compose.yaml').read_text()
+          print('P3_2_OFFICIAL_LIVE_PROBE_SYNTAX_PASS')
+          PY
+      - name: P3-2 existing-domain Caddyfile safety validation on official Caddy
+        run: |
+          set -Eeuo pipefail
+          bash -n deploy/openwebui/one-shot-existing-domain-cutover.sh
+          bash -n deploy/openwebui/one-shot-existing-domain-rollback.sh
+          bash -n deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          bash -n deploy/openwebui/read-only-caddy-route-priority.sh
+          ! grep -Eq '^[[:space:]]*(docker (kill|restart|stop|rm|cp|network (connect|disconnect))|caddy reload|systemctl)' deploy/openwebui/read-only-caddy-route-priority.sh
+          # The diagnostic can only inspect; NEVER signal/restart/change Docker networks.
+          ! grep -Eq '^[[:space:]]*(docker (kill|restart|stop|rm|cp|network (connect|disconnect))|caddy reload|docker compose|systemctl)' \
+            deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          grep -Fq 'P3_DIAG_READ_ONLY_NO_CLOUDFLARE_OR_DOCKER_CHANGES_PASS' \
+            deploy/openwebui/read-only-cutover-failure-diagnostic.sh
+          echo P3_2_READONLY_FAILURE_DIAGNOSTIC_SYNTAX_PASS
+          mkdir -p /tmp/p3-caddy
+          cat >/tmp/p3-caddy/original.Caddyfile <<'CADDY'
+          {
+            admin off
+          }
+          :8080 {
+            @legacy_root path /
+            redir @legacy_root /webui/ 302
+            handle_path /webui/* {
+              respond "legacy" 200
+            }
+            handle {
+              respond "legacy root" 200
+            }
+          }
+          CADDY
+          python3 - <<'PY'
+          from pathlib import Path
+          script=Path('deploy/openwebui/one-shot-existing-domain-cutover.sh').read_text()
+          part=script.split('python3 - "$B/original.Caddyfile" "$B/candidate.Caddyfile" <<\x27PY\x27\n',1)[1].split('\nPY\n',1)[0]
+          compile(part,'cutover-caddyfile-gate','exec')
+          Path('/tmp/p3-caddy/make.py').write_text(part)
+          PY
+          python3 /tmp/p3-caddy/make.py /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
+          # Regress the diagnosed real source: root redirect must be excluded
+          # ONLY for webvoice.cncloudx.com, while other hosts keep 302.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/p3-caddy/candidate.Caddyfile').read_text()
+          assert 'redir @s3_legacy_root_except_webvoice /webui/ 302' in p
+          assert 'not host webvoice.cncloudx.com' in p
+          assert 'host webvoice.cncloudx.com' in p
+          assert 'path /' in p
+          print('P3_2_LEGACY_REDIRECT_HOST_EXCEPTION_GENERATED_PASS')
+          PY
+          # Support a common native direct path matcher, without any changes
+          # to other Caddyfile directives. The converter must reject unknown
+          # complex redirect matcher syntax rather than guessing.
+          cat >/tmp/p3-caddy/direct-redirect.Caddyfile <<'CADDY'
+          {
+            admin off
+          }
+          :8080 {
+            redir / /webui/ 302
+            handle_path /webui/* {
+              respond "legacy" 200
+            }
+            handle {
+              respond "fallback" 200
+            }
+          }
+          CADDY
+          python3 /tmp/p3-caddy/make.py \
+            /tmp/p3-caddy/direct-redirect.Caddyfile \
+            /tmp/p3-caddy/direct-candidate.Caddyfile
+          docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy validate --config /work/direct-candidate.Caddyfile --adapter caddyfile
+          python3 - <<'PY'
+          from pathlib import Path
+          f=Path('/tmp/p3-caddy/direct-redirect.Caddyfile').read_text()
+          old='            redir / /webui/ 302'
+          if old not in f:
+              # Fixture uses the actual two-space indentation.
+              old='  redir / /webui/ 302'
+          assert f.count(old)==1
+          Path('/tmp/p3-caddy/unknown-redirect.Caddyfile').write_text(
+              f.replace(old,old.replace('redir / /webui/', 'redir @complex /webui/')))
+          PY
+          if python3 /tmp/p3-caddy/make.py \
+               /tmp/p3-caddy/unknown-redirect.Caddyfile \
+               /tmp/p3-caddy/should-not-exist.Caddyfile; then
+            echo P3_2_UNVERIFIED_REDIRECT_WAS_ALLOWED
+            exit 1
+          fi
+          echo P3_2_ONLY_EXACT_MATURE_CADDY_REDIRECT_ADAPTER_PASS
+
+          docker run --rm -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy validate --config /work/candidate.Caddyfile --adapter caddyfile
+          docker run -d --name p3-native-caddy --read-only \
+            --tmpfs /config --tmpfs /data \
+            -p 127.0.0.1:19091:8080 \
+            -v /tmp/p3-caddy:/work:ro caddy:2.11.7 \
+            caddy run --config /work/candidate.Caddyfile --adapter caddyfile >/dev/null
+          trap 'docker rm -f p3-native-caddy >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' p3-native-caddy)" = true
+          # Official adapter accepts stdin and performs full provisioning validation,
+          # without docker cp or writes into the read-only gateway root filesystem.
+          docker exec -i -w /etc/caddy p3-native-caddy \
+            caddy adapt --config - --adapter caddyfile --validate \
+            </tmp/p3-caddy/candidate.Caddyfile >/dev/null
+          docker exec -i -w /etc/caddy p3-native-caddy \
+            caddy adapt --config - --adapter caddyfile --validate \
+            </tmp/p3-caddy/original.Caddyfile >/dev/null
+          if printf 'not-valid-caddy-file {{ bad\n' | docker exec -i -w /etc/caddy \
+              p3-native-caddy caddy adapt --config - --adapter caddyfile --validate \
+              >/dev/null 2>&1; then
+            echo P3_2_INVALID_STDIN_CONFIG_ACCEPTED
+            exit 1
+          fi
+          ! grep -Fq 'docker cp "$B/candidate.Caddyfile"' \
+            deploy/openwebui/one-shot-existing-domain-cutover.sh
+          ! grep -Fq 'docker cp "$B/original.Caddyfile"' \
+            deploy/openwebui/one-shot-existing-domain-rollback.sh
+          echo P3_2_READONLY_ROOTFS_STDIN_VALIDATION_PASS
+          for i in $(seq 1 25); do
+            if curl --silent --max-time 2 -H 'Host: webvoice.cncloudx.com' \
+                http://127.0.0.1:19091/webui/ | grep -Fq legacy; then break; fi
+            sleep 1
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/webui/)" = 200
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/)" = 502
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+            -H 'Host: voice.cncloudx.com' http://127.0.0.1:19091/)" = 302
+          # Prove Caddy 2.11.7 can perform admin-off config-file reload with
+          # the OFFICIAL SIGUSR1 path (no 127.0.0.1:2019 admin API).
+          cp /tmp/p3-caddy/candidate.Caddyfile /tmp/p3-caddy/candidate.saved
+          cp /tmp/p3-caddy/original.Caddyfile /tmp/p3-caddy/candidate.Caddyfile
+          docker kill --signal=SIGUSR1 p3-native-caddy >/dev/null
+          recovered=0
+          for i in $(seq 1 15); do
+            if [ "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' \
+              -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 302 ]; then recovered=1; break; fi
+            sleep 1
+          done
+          [ "$recovered" = 1 ]
+          cp /tmp/p3-caddy/candidate.saved /tmp/p3-caddy/candidate.Caddyfile
+          docker kill --signal=SIGUSR1 p3-native-caddy >/dev/null
+          restored=0
+          for i in $(seq 1 15); do
+            if [ "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}'               -H 'Host: webvoice.cncloudx.com' http://127.0.0.1:19091/ || true)" = 502 ]; then
+              restored=1; break
+            fi
+            sleep 1
+          done
+          [ "$restored" = 1 ]
+          echo P3_2_CADDY_ADMIN_OFF_SIGUSR1_RELOAD_ROLLBACK_CI_PASS
+          docker rm -f p3-native-caddy >/dev/null
+          trap - EXIT
+          grep -Fq 'host webvoice.cncloudx.com' /tmp/p3-caddy/candidate.Caddyfile
+          grep -Fq 'not path /webui /webui/*' /tmp/p3-caddy/candidate.Caddyfile
+          ! grep -Eq 'cloudflare.*(token|api_key)|docker (restart|rm|stop)' \
+            deploy/openwebui/one-shot-existing-domain-cutover.sh
+          echo P3_2_OFFICIAL_CADDY_NATIVE_ROUTE_CI_PASS
       - name: Only vanilla official image; no public ports or A03/A04 reference
         run: |
           set -eu
           grep -Fx '    image: ghcr.io/open-webui/open-webui:v0.13.5' deploy/openwebui/compose.yaml
           ! grep -nE '(ports:|network_mode:|webui_auth|webui_text|webchat_official_release|audio-opus|audio-worklet|s3-voice-ai-edge|s3-voice-ai-server|/opt/s3-voice-webui)' deploy/openwebui/compose.yaml
           ! git ls-files deploy/openwebui | grep -E '(^|/)\.env\.private$'
+

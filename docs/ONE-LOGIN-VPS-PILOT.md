@@ -1,6 +1,6 @@
 # S3-Voice-web — VPS 一次登录、官方 Docker 隔离部署
 
-仅部署官方 Open WebUI v0.13.5 新实例，绝不重启现有网页、XiaoZhi Server、Cloudflare Gateway & Device Authentication、LLM Integration、ASR & TTS Services。
+仅部署官方 Open WebUI v0.13.5 新实例，默认模型线路已与 VPS 实测值 `https://opt.vpsnat.com/v1` 对齐；绝不重启现有网页、XiaoZhi Server、Cloudflare Gateway & Device Authentication、LLM Integration、ASR & TTS Services。
 
 ## 用户仅需两步
 
@@ -13,7 +13,7 @@ set -Eeuo pipefail
 umask 077
 project=s3-voice-openwebui-pilot
 target=/opt/s3-voice-openwebui-pilot
-commit=8a77faf6dc8b777b34dde459e2f47804988ec39d
+commit=2d71b2ec2b42db040d26ce05af5c2f135c0681dd
 fail() { printf 'PILOT_BLOCKED: %s\n' "$1"; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "RUN_AS_ROOT_OR_SUDO_I"
@@ -65,7 +65,7 @@ curl --fail --silent --show-error --location --retry 2 --proto '=https' \
   "$url/compose.yaml" -o "$stage/compose.yaml"
 curl --fail --silent --show-error --location --retry 2 --proto '=https' \
   "$url/compose.pilot.yaml" -o "$stage/compose.pilot.yaml"
-[ "$(git hash-object "$stage/compose.yaml")" = "ecd82855697c1be6ea405dde71178446d88cc48a" ] ||
+[ "$(git hash-object "$stage/compose.yaml")" = "4f143ede38480b43ea9e9e8a4bc4e5cac8e0e265" ] ||
   fail "OFFICIAL_COMPOSE_HASH_MISMATCH"
 [ "$(git hash-object "$stage/compose.pilot.yaml")" = "d4a3d4d9b22e8f1df8fb87c8341b8feeeee0dae1" ] ||
   fail "PILOT_OVERLAY_HASH_MISMATCH"
@@ -156,3 +156,6 @@ cd /opt/s3-voice-openwebui-pilot && docker compose -f compose.yaml -f compose.pi
 如果需要反馈，只粘贴最后的 `PILOT_...` 状态行。不要发 API Key、管理员密码、models.json 或全量 Docker 环境。历史旧网页及设备语音服务全部保持原样。
 
 GDGS：P3-1 是零权重的 VPS 兼容性修复 PR，下一项 P3-2（20%）仍须真实的生产模型及入口验收；GitHub CI 不等于生产验收。
+## 已部署实例与配置一致性（2026-11-29）
+
+已在 VPS 实测：管理员登录、Open WebUI 连接配置持久化、四模型列表、上游及 WebUI Responses/Chat 转发 HTTP 200、DDGS 搜索三条实际 HTTPS 结果、图片上传/清理 PASS。生产实例已在本地通过官方管理 API 切换 `https://opt.vpsnat.com/v1`，无需对正在运行的 pilot 重复执行上述首次安装命令。模型正文/图片理解、真正带引用的聊天、iPhone Safari 语音及 Cloudflare Access 正式入口仍须验收，不能以 HTTP 200 代替。见 [P3-2 验收记录](P3-2-LIVE-ACCEPTANCE.md)。
