@@ -3,7 +3,6 @@
 Reuse the native XiaoZhi tool/streaming pipeline and DDGS search library.
 """
 import argparse
-import ast
 import runpy
 from pathlib import Path
 
@@ -129,6 +128,11 @@ class SearchHandler(UnifiedToolHandler):
         self.search=SearchExecutor(conn)
         self.tool_manager.register_executor(ToolType.SERVER_PLUGIN,self.search)
         self.finish_init=True
+    async def handle_llm_function_call(self,conn,function_call_data):
+        # Preserve upstream dispatch, but deny every unadvertised tool and batch.
+        if conn is not self.conn or not isinstance(function_call_data,dict) or function_call_data.get("name")!=NAME or "function_calls" in function_call_data:
+            return ActionResponse(Action.REQLLM,FAILURE)
+        return await super().handle_llm_function_call(conn,function_call_data)
     def new_turn(self):
         self.search.used=False
     async def cleanup(self):
