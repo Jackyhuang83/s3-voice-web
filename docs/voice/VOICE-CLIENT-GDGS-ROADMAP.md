@@ -297,3 +297,24 @@ P3 调整为最多5个 PR：#26、#27、本次纠正（预计#28）共同占7%�
 P4 增加 Screen Wake Lock API，优先以独立单文件增量交付；P4 共3 PR。原 P4 13% 拆为防自动锁屏1%、联网搜索7%、响应性能5%，总项目100%。阶段及既有PR保持原有权重：P0 15% / P1 35% / P2 30% / P3 7%（#26-29）/ P4 13%。预计 #30 原生防锁屏（依赖#29发布，自动化及实机），#31 联网搜索（复用成熟后端，独立验证与授权），#32 端到端时延（依赖稳定语音，目标5s）。P3 实机最终验收仍独立，不提前计分。
 
 #30：仅在前台已建立语音会话时 request("screen")，停止/离开/注销/会话异常统一 release；异步迟到的锁不得残留。浏览器不支持/拒绝/低电量释放时正常语音继续，不循环强制获取；页面明确显示常亮状态，手动锁屏仍停语音。无需修改 iOS 系统设置、权限策略、Recorder、认证、后端，不采用静音视频模拟。参考 https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API 、https://webkit.org/blog/13966/webkit-features-in-safari-16-4/ 。CI：正常授权、拒绝、迟到释放、浏览器主动释放、停止/后台退出；原 Recorder Chrome回归、源码及候选安全扫描、与 #29 生产精确基线匹配、单文件回退。实机验证自动锁屏被抑制且停止后释放；无后台通话承诺。
+
+## 21. P4-2 联网搜索成熟组件选型与边界（2026-12-03）
+
+#30 已生产发布，用户报告 P4_WAKE_LOCK_CANDIDATE_SECURITY_PASS / BACKUP_PASS / ONE_FILE_PRODUCTION_PASS / CONTAINERS_AND_OTHER_VOICE_FILES_UNCHANGED_PASS，REAL_SCREEN_ACCEPTANCE_PENDING。P4 权重不变：#30 防自动锁屏1%、#31 联网搜索7%、#32 端到端时延5%。#29 初步实机验收，严格80%，初步87%。
+
+### 源码核查
+
+- Open WebUI v0.13.5 的 backend/requirements.txt 固定 ddgs==9.14.4；backend/open_webui/retrieval/web/duckduckgo.py 调用 DDGS.text，支持 backend 选择及代理配置。项目 deploy/openwebui/compose.yaml 已配置 duckduckgo 和轻量摘要模式，历史用户验证通过，但运行时实际版本/引擎仍须核实。
+- XiaoZhi 8f2dda09cf18f1c1ece0f906eee4cc2fabb7fb58 的 docs/web-search-integration.md / plugins_func/functions/web_search.py 支持 Metaso/Tavily/Serply；需要新搜索 API Key，源码包含查询/结果日志。不得原样启用。
+- XiaoZhi 的官方 function_call / UnifiedToolHandler / server_mcp 支持 stdio、SSE、streamable HTTP。其管理器加载全局 data/.mcp_server_settings.json 并枚举工具，日志可包含参数、结果；stdio 默认继承 os.environ。现有 reasoning 扩展仅允许本地 nointent 且短期浏览器认证证明通过；全局启用 function_call 会改变4B和推理行为，不可直接使用。
+- DDGS 官方 MCP 支持 text/news 及 extract_content 等，当前主线额外依赖 MCP 2.x，不能无条件升级现有小智 MCP 或放行任意 URL 抓取。现阶段优先复用 Open WebUI 同版成熟 DDGS 核心及小智官方函数调用机制，仅实现接口/数据格式适配。Google 仅作为可选后端，不能保证每次均可用。先对现有版本、依赖、函数调用能力、会话隔离与日志进行验证，再决定是否需要专用私有隔离运行环境；不新增公开端口、不转发用户 Cookie/凭证、不启用 URL 提取或其他工具、不自研搜索引擎。
+
+### #31 验收门禁
+
+1. 固定上游版本与依赖，独立验证搜索及工具调用；搜索错误不得伪装为最新信息。只传必要查询及有限摘要、来源、日期，禁用原始查询/结果/凭证日志。搜索源使用外网公开信息，外部服务仍可看到查询词。
+2. 仅经过现有短期浏览器身份认证的语音会话获得搜索工具；4B、文字聊天、Recorder、常亮、既有认证、推理强度不得改变；模型及 API Relay 真实 function call 兼容性须证实。
+3. 自动化验收含未认证/4B隔离、非搜索问答、真实搜索、失败与超时、依赖及安全扫描、精确备份回退。生产涉及共享小智服务重启前必须单独获准；不默认启动、不默认调用付费模型。未证明兼容和安全则停止发布。
+
+### #31 真实预检后隔离依赖修正（2026-12-03）
+
+用户报告 LIVE_BASELINE PASS、AI DDGS MISSING、OPENWEBUI DDGS/PUBLIC_SEARCH PASS（5.4秒）、MODEL_TOOL_CHAIN PASS、容器与源码未改变。保持同一个 PR #31，既有 CI 通过不能替代新候选验证。选用小智数据挂载内独立 venv（DDGS==9.14.4，官方 PyPI wheel、pip check；不改主解释器依赖）；固定子进程从 stdin 传查询、最小环境、12秒硬超时；真实搜索通过后才允许改共享服务源码。仅连接/hello/单一工具适配及一个配置开关；其他文件、Recorder、常亮、登录、全局 intent 和其他容器不变。共享 AI 重启会中断现有网页和 4B 会话，必须显式操作授权；回退恢复私有备份。venv 属于依赖隔离，不是安全沙盒；失败时不得绕过门禁，保留不激活的 venv 供排查。
