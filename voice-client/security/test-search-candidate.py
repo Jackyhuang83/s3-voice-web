@@ -67,6 +67,22 @@ exec(compile(new[m["ADAPTER"]],m["ADAPTER"],"exec"),a.__dict__)
 from plugins_func.register import Action
 from types import SimpleNamespace as NS
 
+a.SEARCH_PYTHON=sys.executable
+compile(a.WORKER,"isolated-ddgs-worker","exec")
+# Exercise the actual process adapter, with a synthetic subprocess response.
+# This validates stdin, environment and bounded execution without public egress.
+import json,os,subprocess
+with patch.object(a.subprocess,"run") as launch:
+    launch.return_value=NS(stdout=b'[{"title":"CI","href":"https://example.org","body":"CI"}]')
+    assert a._search("public fixture")[0]["title"]=="CI"
+    argv=launch.call_args.args[0];kw=launch.call_args.kwargs
+    assert argv==[sys.executable,"-I","-B","-c",a.WORKER]
+    assert kw["input"]==b"public fixture" and kw["timeout"]==12 and kw["check"] is True
+    assert set(kw["env"])=={"PATH","HOME","LANG"} and kw["cwd"]==kw["env"]["HOME"]
+    assert kw["stderr"]==subprocess.DEVNULL
+    assert not os.path.exists(kw["cwd"])
+print("P4_SEARCH_ISOLATED_PROCESS_CONTRACT_PASS")
+
 def conn(auth=True,enable=True,remote=False):
     return NS(web_reasoning_authorized=auth,web_reasoning_runtime_modes=("low",) if auth else (),
         read_config_from_api=remote,config={"selected_module":{"Intent":"nointent"},

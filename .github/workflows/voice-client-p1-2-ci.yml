@@ -855,6 +855,7 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/ddgs-ci/bin/python" -B voice-client/security/test-search-candidate.py
+          python -B -c 'from pathlib import Path; compile(Path("voice-client/security/publish-search.py").read_bytes(),"publish-search.py","exec")'
       - uses: actions/upload-artifact@v4
         with:
           name: isolated-voice-search-candidate
