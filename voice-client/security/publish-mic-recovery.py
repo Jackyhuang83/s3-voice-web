@@ -41,17 +41,24 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument("--recorder",action="store_true",help="publish or roll back pinned Recorder candidate")
     group.add_argument("--wake-lock",action="store_true",help="publish or roll back native foreground screen wake lock")
+    group.add_argument("--native-lifecycle",action="store_true",help="publish or roll back native Recorder microphone lifecycle")
     a=p.parse_args()
     os.umask(0o077)
     need(os.geteuid()==0,"ROOT_REQUIRED")
     for path in (m["PRIVATE"],m["BACKUPS"]):
         need(path.is_dir() and not path.is_symlink() and path.stat().st_uid==0 and not path.stat().st_mode&0o077,"PRIVATE_PATH")
-    if a.wake_lock:
+    global say
+    if a.native_lifecycle:
+        recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
+        old=recorder["wake_lock_candidate"]().encode()
+        new=recorder["lifecycle_candidate"]().encode()
+        prefix="voice-native-lifecycle-"
+        say=lambda s: print("P4_NATIVE_LIFECYCLE_"+s,flush=True)
+    elif a.wake_lock:
         recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
         old=recorder["candidate"]().encode()
         new=recorder["wake_lock_candidate"]().encode()
         prefix="voice-wake-lock-"
-        global say
         say=lambda s: print("P4_WAKE_LOCK_"+s,flush=True)
     elif a.recorder:
         recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
@@ -101,7 +108,7 @@ def main():
             raise
         say("ONE_FILE_PRODUCTION_PASS")
         say("CONTAINERS_AND_OTHER_VOICE_FILES_UNCHANGED_PASS")
-        say("REAL_SCREEN_ACCEPTANCE_PENDING" if a.wake_lock else "REAL_MIC_ACCEPTANCE_PENDING")
+        say("REAL_IOS_FOREGROUND_ACCEPTANCE_PENDING" if a.native_lifecycle else "REAL_SCREEN_ACCEPTANCE_PENDING" if a.wake_lock else "REAL_MIC_ACCEPTANCE_PENDING")
 
 if __name__=="__main__":
     try: main()

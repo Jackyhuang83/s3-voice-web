@@ -761,7 +761,7 @@ jobs:
           bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/mic-candidate"
 
   p3-recorder-upstream:
-    if: github.head_ref == 'voice/p3-recorder-upstream' || github.head_ref == 'voice/p4-native-wake-lock' || github.ref == 'refs/heads/main'
+    if: github.head_ref == 'voice/p3-recorder-upstream' || github.head_ref == 'voice/p4-native-wake-lock' || github.head_ref == 'voice/p4-recorder-lifecycle' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -807,7 +807,11 @@ jobs:
           export RECORDER_TEST_ROOT="$RUNNER_TEMP/recorder-test-site"
           export PLAYWRIGHT_ROOT="$RUNNER_TEMP/recorder-test-tools"
           mkdir -p "$RECORDER_TEST_ROOT/webui" "$RECORDER_TEST_ROOT/vendor"
-          cp "$RUNNER_TEMP/wake-lock-scan/audio-ui.mjs" "$RECORDER_TEST_ROOT/webui/"
+          mkdir "$RUNNER_TEMP/native-lifecycle-scan"
+          python3 -B voice-client/security/prepare-recorder-candidate.py --native-lifecycle --output "$RUNNER_TEMP/native-lifecycle-scan/audio-ui.mjs"
+          node --check "$RUNNER_TEMP/native-lifecycle-scan/audio-ui.mjs"
+          bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/native-lifecycle-scan"
+          cp "$RUNNER_TEMP/native-lifecycle-scan/audio-ui.mjs" "$RECORDER_TEST_ROOT/webui/"
           cp voice-client/legacy/audio-opus.mjs "$RECORDER_TEST_ROOT/webui/"
           cp voice-client/node_modules/libopus-wasm/dist/index.js "$RECORDER_TEST_ROOT/vendor/libopus-wasm.js"
           cp -R voice-client/node_modules/libopus-wasm/dist/generated "$RECORDER_TEST_ROOT/vendor/"
@@ -818,11 +822,11 @@ jobs:
             if curl -fsS http://127.0.0.1:18764/webui/audio-ui.mjs -o /dev/null; then break; fi
             sleep 0.2
           done
-          timeout 110s node voice-client/test/recorder-browser-test.mjs
+          RECORDER_NATIVE_LIFECYCLE=1 timeout 200s node voice-client/test/recorder-browser-test.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: s3voice-wake-lock-one-file-candidate
-          path: ${{ runner.temp }}/wake-lock-scan/audio-ui.mjs
+          name: s3voice-native-lifecycle-one-file-candidate
+          path: ${{ runner.temp }}/native-lifecycle-scan/audio-ui.mjs
           if-no-files-found: error
           retention-days: 14
 

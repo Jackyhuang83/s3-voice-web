@@ -88,7 +88,15 @@ try{
   assert.equal(await page.evaluate(()=>window.Recorder.TrafficImgUrl),'');
   // Exercise the default path and the upstream compatibility path explicitly,
   // then default again to verify repeated release and reopen.
-  for(const [i,webm] of [true,false,true].entries()){
+  const lifecycle=process.env.RECORDER_NATIVE_LIFECYCLE==='1';
+  const cases=lifecycle ? Array.from({length:10},(_,i)=>i%2===0) : [true,false,true];
+  if(lifecycle) await page.evaluate(()=>{
+    const nativeHidden=Object.getOwnPropertyDescriptor(Document.prototype,'hidden');
+    let hidden=false;
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden||nativeHidden.get.call(document)});
+    window.recorderCI.setBackground=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));};
+  });
+  for(const [i,webm] of cases.entries()){
     await page.evaluate(enable=>{
       window.Recorder.ConnectEnableWebM=enable;
       window.Recorder.ConnectEnableWorklet=false;
@@ -107,16 +115,24 @@ try{
     assert.equal(result.listens,1);
     assert.ok(result.frames>=11&&result.peak>0);
     assert.deepEqual(result.faults,[]);
-    await page.locator('#voiceButton').click();
+    if(lifecycle) await page.evaluate(()=>window.recorderCI.setBackground(true));
+    else await page.locator('#voiceButton').click();
     await page.waitForFunction(index=>window.recorderCI.sessions[index].readyState===3&&
       window.recorderCI.tracks.every(t=>t.readyState==='ended')&&
       (window.Recorder.NewCtxs||[]).length===0,i,{timeout:6000});
+    if(lifecycle) {
+      assert.equal(await page.evaluate(()=>!!window.Recorder.Stream),false);
+      assert.equal(await page.evaluate(()=>!!window.Recorder.Ctx),false);
+      await page.evaluate(()=>window.recorderCI.setBackground(false));
+      assert.equal(await page.evaluate(()=>window.recorderCI.sessions.length),i+1);
+    }
     console.log('P3_RECORDER_REAL_CHROME_REPEAT_'+(i+1)+'_PASS');
   }
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
-  assert.equal(await page.evaluate(()=>window.recorderCI.sessions.length),3);
-  assert.equal(await page.evaluate(()=>window.recorderCI.tracks.length),3);
+  assert.equal(await page.evaluate(()=>window.recorderCI.sessions.length),cases.length);
+  assert.equal(await page.evaluate(()=>window.recorderCI.tracks.length),cases.length);
   console.log('P3_RECORDER_REAL_CHROME_PCM_OPUS_TWO_TURNS_AND_RELEASE_PASS');
   console.log('P3_RECORDER_NO_EXTERNAL_HTTP_PASS');
+  if(lifecycle) console.log('P4_NATIVE_LIFECYCLE_TEN_SIMULATED_VISIBILITY_CYCLES_PASS');
 } finally {await browser.close();}
