@@ -318,3 +318,11 @@ P4 增加 Screen Wake Lock API，优先以独立单文件增量交付；P4 共3 
 ### #31 真实预检后隔离依赖修正（2026-12-03）
 
 用户报告 LIVE_BASELINE PASS、AI DDGS MISSING、OPENWEBUI DDGS/PUBLIC_SEARCH PASS（5.4秒）、MODEL_TOOL_CHAIN PASS、容器与源码未改变。保持同一个 PR #31，既有 CI 通过不能替代新候选验证。选用小智数据挂载内独立 venv（DDGS==9.14.4，官方 PyPI wheel、pip check；不改主解释器依赖）；固定子进程从 stdin 传查询、最小环境、12秒硬超时；真实搜索通过后才允许改共享服务源码。仅连接/hello/单一工具适配及一个配置开关；其他文件、Recorder、常亮、登录、全局 intent 和其他容器不变。共享 AI 重启会中断现有网页和 4B 会话，必须显式操作授权；回退恢复私有备份。venv 属于依赖隔离，不是安全沙盒；失败时不得绕过门禁，保留不激活的 venv 供排查。
+
+## 22. PR #32 修订：前后台录音稳定性优先（2026-12-04）
+
+生产 #31 已发布；用户报告 iPhone Chrome 切后台访问 ChatGPT 后回前台，Recorder clock:stalled，0 帧；强制退出浏览器曾恢复。P3 严格稳定性验收重开，P4 原 5% 任务拆为 #32 录音生命周期稳定性 2% 与 #33 ASR/LLM/TTS 性能 3%，P4 共4个PR（#30 1%、#31 7%、#32 2%、#33 3%），不增加总权重。P0/P1/P2 已验收80%，P3 7%待稳定性；P4 已发布8%，实机验收未完整。
+
+依赖顺序：#32 先完成，#33 后执行。Recorder 官方固定源码 https://github.com/xiangyuecn/Recorder/tree/74180842defbcf1cf3c8bccabceb3cc0faed5b6f ，WebKit https://bugs.webkit.org/show_bug.cgi?id=263627 。上游说明 iOS 新 context 及原生 open/close 生命周期，历史 tab 音频失效甚至刷新不能恢复。采用原生 open（用户手势）、audioTrackSet、close，取消自建 getUserMedia/sourceStream；保留唯一共享播放 context 的公开 runningContext API（不访问私有 stream._c）；只读 Recorder.Stream 用于既有 track 验证，固定源码校验；不改上游、不后台录音、不无界重试、不自动刷新。浏览器仍可能有系统级阻塞，提示新标签页重新打开而非宣称根治。
+
+#32 验收：固定源码生成、Gitleaks history/source/candidate、真实桌面 Chrome fake mic 两轮 Opus 和 10 次 visibilitychange 模拟回归、停止后 track/context/WS 释放、没有外部请求。独立 iPhone Chrome 实机10次切换前后台后重新开启均成功，不需强制退出；搜索、常亮、登录、TTS不变。仅单文件发布，备份/回退，零容器重启。#33 真实普通问答端到端首段目标<5s，联网另计，先测后优化，不与稳定性混合。CI 资源优先复用现有 Recorder job，沙盒网络不可用时不宣称本地完整测试。
