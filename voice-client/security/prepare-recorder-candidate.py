@@ -233,12 +233,95 @@ async function openVoice() {''')
 document.addEventListener("visibilitychange",()=>{''')
     return x
 
+def lifecycle_candidate():
+    """Use Recorder's native microphone lifecycle; keep the public shared context."""
+    x=wake_lock_candidate()
+    x=r(x,'// Upstream Recorder handles capture and resampling. Use its public\n// sourceStream/runningContext API; preserve the original AEC constraints.',
+        '// Recorder owns microphone open/start/close; shared playback context uses\n// its documented runningContext API. Preserve the existing AEC constraints.')
+    x=r(x,'    type:"unknown", sourceStream:state.stream, runningContext:state.ctx,\n',
+        '    type:"unknown", runningContext:state.ctx,\n'
+        '    audioTrackSet:{echoCancellation:true,noiseSuppression:true,channelCount:1},\n')
+    x=r(x,'''      RecorderCore.CloseNewCtx(ctx);
+      return ctx.state === "closed";''',
+        '''      RecorderCore.CloseNewCtx(ctx);
+      // Release remaining global resources only after the sole context closes.
+      // The existing audioClosing gate prevents a new open during this step.
+      RecorderCore.Destroy();
+      return ctx.state === "closed";''')
+    x=r(x,'''    const stream = navigator.mediaDevices.getUserMedia({
+      audio: {echoCancellation:true,noiseSuppression:true,channelCount:1}
+    });
+    // Public Recorder lifecycle API creates the one context for both
+    // capture and playback inside the original user gesture.
+    state.ctx = RecorderCore.GetContext(true);
+    if (!state.ctx) throw new Error("AUDIO_CONTEXT_SUSPENDED");
+    const resumePromise = state.ctx.resume().catch(()=>{});
+    state.stream = await stream;
+    if (state.cancelled) {
+      state.stream.getTracks().forEach(track=>track.stop());
+      return;
+    }''',
+        '''    // Recorder.open owns getUserMedia and its native cancellation lock.
+    // Invoke it synchronously in the click handler, before any await.
+    state.ctx = RecorderCore.GetContext(true);
+    if (!state.ctx) throw new Error("AUDIO_CONTEXT_SUSPENDED");
+    state.ctx.resume().catch(()=>{});
+    let onFrame = ()=>{};
+    const rec=attachRecorder(state,event=>onFrame(event));
+    await new Promise((resolve,reject)=>{
+      rec.open(resolve,()=>reject(new Error("RECORDER_OPEN_FAILED")));
+    });
+    // Upstream close cancels pending open and disposes late permission streams.
+    if (state.cancelled) return;
+    if (!RecorderCore.IsOpen()) throw new Error("RECORDER_OPEN_FAILED");
+    // Read-only reference to the pinned upstream global stream for the
+    // existing live-track gate and ended listener. Never stop it ourselves.
+    state.stream=RecorderCore.Stream;
+    if (!state.stream?.getAudioTracks().length) throw new Error("RECORDER_OPEN_FAILED");''')
+    x=r(x,'''      state.codec.free();
+      state.stream.getTracks().forEach(track=>track.stop());
+      return;''',
+        '''      state.codec.free();
+      return;''')
+    x=r(x,'''      track.addEventListener("ended",()=>{status("麦克风已关闭");stopVoice(state);},{once:true});''',
+        '''      track.addEventListener("ended",()=>{
+        if (current===state && !state.cancelled) {status("麦克风已关闭");stopVoice(state);}
+      },{once:true});''')
+    x=r(x,'''    let resumeTimer;
+    try {
+      await Promise.race([resumePromise,new Promise(resolve=>{resumeTimer=setTimeout(resolve,2000);})]);
+    } finally { clearTimeout(resumeTimer); }
+    if (state.cancelled) return;
+    if (state.ctx.state !== "running") throw new Error("AUDIO_CONTEXT_SUSPENDED");
+    status("正在启动 Recorder 采集…");
+    const onFrame = (event) => {''',
+        '''    if (state.cancelled) return;
+    // Recorder.start uses its own ResumeCtx and compatibility path.
+    status("正在启动 Recorder 采集…");
+    onFrame = (event) => {''')
+    x=r(x,'''    const rec=attachRecorder(state,onFrame);
+    // sourceStream is supplied; open is the documented local connection API.
+    await new Promise((resolve,reject)=>{
+      rec.open(resolve,()=>reject(new Error("RECORDER_OPEN_FAILED")));
+    });
+    if (state.cancelled) return;''',
+        '''    if (state.cancelled) return;''')
+    x=r(x,'  try { state.stream?.getTracks().forEach(t=>t.stop()); } catch {}\n',
+        '  // Recorder.close owns native microphone track release.\n')
+    x=r(x,'''      status("Recorder 麦克风启动失败（clock:"+clock+"），已释放音频资源");''',
+        '''      status("Recorder 麦克风启动失败（clock:"+clock+"），已释放音频资源"+
+        (clock==="stalled" ? "；如再次失败，请关闭此标签页并重新打开语音页面" : ""));''')
+    return x
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--wake-lock",action="store_true")
+    group=p.add_mutually_exclusive_group()
+    group.add_argument("--wake-lock",action="store_true")
+    group.add_argument("--native-lifecycle",action="store_true")
     a=p.parse_args()
-    a.output.write_text(wake_lock_candidate() if a.wake_lock else candidate(),encoding="utf8")
+    a.output.write_text(lifecycle_candidate() if a.native_lifecycle else wake_lock_candidate() if a.wake_lock else candidate(),encoding="utf8")
     print("P3_RECORDER_PINNED_ONE_FILE_CANDIDATE_PASS")
 
 if __name__=="__main__":
