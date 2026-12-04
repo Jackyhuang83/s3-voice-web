@@ -128,10 +128,37 @@ try{
     }
     console.log('P3_RECORDER_REAL_CHROME_REPEAT_'+(i+1)+'_PASS');
   }
-  assert.deepEqual(errors,[]);
-  assert.deepEqual(external,[]);
   assert.equal(await page.evaluate(()=>window.recorderCI.sessions.length),cases.length);
   assert.equal(await page.evaluate(()=>window.recorderCI.tracks.length),cases.length);
+  if(lifecycle) {
+    // Actual native microphone, delayed permission delivery. Cancel the
+    // existing open before releasing the promise; no new socket may appear.
+    await page.evaluate(()=>{
+      const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia=async constraints=>{
+        const stream=await get(constraints);
+        await new Promise(resolve=>{window.recorderCI.releasePermission=resolve;});
+        return stream;
+      };
+      window.recorderCI.restorePermission=()=>{navigator.mediaDevices.getUserMedia=get;};
+    });
+    await page.locator('#voiceButton').click();
+    await page.waitForFunction(()=>typeof window.recorderCI.releasePermission==='function');
+    await page.evaluate(()=>{
+      window.recorderCI.setBackground(true);
+      window.recorderCI.restorePermission();
+      window.recorderCI.releasePermission();
+      window.recorderCI.setBackground(false);
+    });
+    await page.waitForFunction(()=>!document.getElementById('voiceButton').disabled&&
+      window.recorderCI.tracks.every(t=>t.readyState==='ended')&&
+      !window.Recorder.Stream&&!(window.Recorder.NewCtxs||[]).length,{},{timeout:8000});
+    assert.equal(await page.evaluate(()=>window.recorderCI.sessions.length),cases.length);
+    assert.equal(await page.evaluate(()=>window.recorderCI.tracks.length),cases.length+1);
+    console.log('P4_NATIVE_LIFECYCLE_LATE_PERMISSION_CANCEL_PASS');
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
   console.log('P3_RECORDER_REAL_CHROME_PCM_OPUS_TWO_TURNS_AND_RELEASE_PASS');
   console.log('P3_RECORDER_NO_EXTERNAL_HTTP_PASS');
   if(lifecycle) console.log('P4_NATIVE_LIFECYCLE_TEN_SIMULATED_VISIBILITY_CYCLES_PASS');
