@@ -326,3 +326,7 @@ P4 增加 Screen Wake Lock API，优先以独立单文件增量交付；P4 共3 
 依赖顺序：#32 先完成，#33 后执行。Recorder 官方固定源码 https://github.com/xiangyuecn/Recorder/tree/74180842defbcf1cf3c8bccabceb3cc0faed5b6f ，WebKit https://bugs.webkit.org/show_bug.cgi?id=263627 。上游说明 iOS 新 context 及原生 open/close 生命周期，历史 tab 音频失效甚至刷新不能恢复。采用原生 open（用户手势）、audioTrackSet、close，取消自建 getUserMedia/sourceStream；保留唯一共享播放 context 的公开 runningContext API（不访问私有 stream._c）；只读 Recorder.Stream 用于既有 track 验证，固定源码校验；不改上游、不后台录音、不无界重试、不自动刷新。浏览器仍可能有系统级阻塞，提示新标签页重新打开而非宣称根治。
 
 #32 验收：固定源码生成、Gitleaks history/source/candidate、真实桌面 Chrome fake mic 两轮 Opus 和 10 次 visibilitychange 模拟回归、停止后 track/context/WS 释放、没有外部请求。独立 iPhone Chrome 实机10次切换前后台后重新开启均成功，不需强制退出；搜索、常亮、登录、TTS不变。仅单文件发布，备份/回退，零容器重启。#33 真实普通问答端到端首段目标<5s，联网另计，先测后优化，不与稳定性混合。CI 资源优先复用现有 Recorder job，沙盒网络不可用时不宣称本地完整测试。
+
+## 23. 语音回答可靠性修复（2026-12-05）
+
+#31 生产回退通过，普通 Low 首文本 4.52s、工具模式超时、独立 TTS 0.78s；回退后仍有卡死，根因未确定。读取超时配置30s，工具关闭，近期日志没有匹配事件。生产已精确匹配 wake-lock；#32 已合并但未部署。生成器与两种候选已由操作者执行 Gitleaks 扫描通过。#33 已被 CI 治理占用，可靠性任务预计 #34（2%），后续性能预计 #35（1%），P4 功能 PR 总数仍为5；P0/P1/P2 历史验收80%，P3/P4 严格验收未完成。复用原生浏览器定时器与 stopVoice，不自动重试或变更共享后端。仅基于 wake-lock 发布单文件；保留 #32 独立验证。验收：安全扫描、两种完整 JS 语法、真实 Chrome 假麦克风/Opus 两轮回归、首音频和中断超时、重复 start 不续期、停止后释放、再次开始正常对话；生产精确基线、备份及回退；独立 iPhone 实机验收。不承诺消除后端根因，性能及语音联网暂缓。

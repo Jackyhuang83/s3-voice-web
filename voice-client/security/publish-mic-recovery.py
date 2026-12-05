@@ -42,13 +42,20 @@ def main():
     group.add_argument("--recorder",action="store_true",help="publish or roll back pinned Recorder candidate")
     group.add_argument("--wake-lock",action="store_true",help="publish or roll back native foreground screen wake lock")
     group.add_argument("--native-lifecycle",action="store_true",help="publish or roll back native Recorder microphone lifecycle")
+    group.add_argument("--reply-guard",action="store_true",help="publish or roll back reply deadline on confirmed wake-lock baseline")
     a=p.parse_args()
     os.umask(0o077)
     need(os.geteuid()==0,"ROOT_REQUIRED")
     for path in (m["PRIVATE"],m["BACKUPS"]):
         need(path.is_dir() and not path.is_symlink() and path.stat().st_uid==0 and not path.stat().st_mode&0o077,"PRIVATE_PATH")
     global say
-    if a.native_lifecycle:
+    if a.reply_guard:
+        guard=runpy.run_path(str(HERE/"prepare-reply-guard.py"))
+        before,after=guard["candidates"](HERE.parent.parent)["wake-lock"]
+        old,new=before.encode(),after.encode()
+        prefix="voice-reply-guard-"
+        say=lambda s: print("P34_REPLY_GUARD_"+s,flush=True)
+    elif a.native_lifecycle:
         recorder=runpy.run_path(str(HERE/"prepare-recorder-candidate.py"))
         old=recorder["wake_lock_candidate"]().encode()
         new=recorder["lifecycle_candidate"]().encode()
@@ -108,7 +115,7 @@ def main():
             raise
         say("ONE_FILE_PRODUCTION_PASS")
         say("CONTAINERS_AND_OTHER_VOICE_FILES_UNCHANGED_PASS")
-        say("REAL_IOS_FOREGROUND_ACCEPTANCE_PENDING" if a.native_lifecycle else "REAL_SCREEN_ACCEPTANCE_PENDING" if a.wake_lock else "REAL_MIC_ACCEPTANCE_PENDING")
+        say("REAL_REPLY_TIMEOUT_ACCEPTANCE_PENDING" if a.reply_guard else "REAL_IOS_FOREGROUND_ACCEPTANCE_PENDING" if a.native_lifecycle else "REAL_SCREEN_ACCEPTANCE_PENDING" if a.wake_lock else "REAL_MIC_ACCEPTANCE_PENDING")
 
 if __name__=="__main__":
     try: main()
