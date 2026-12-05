@@ -761,7 +761,7 @@ jobs:
           bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/mic-candidate"
 
   p3-recorder-upstream:
-    if: github.head_ref == 'voice/p3-recorder-upstream' || github.head_ref == 'voice/p4-native-wake-lock' || github.head_ref == 'voice/p4-recorder-lifecycle' || github.ref == 'refs/heads/main'
+    if: github.head_ref == 'voice/p3-recorder-upstream' || github.head_ref == 'voice/p4-native-wake-lock' || github.head_ref == 'voice/p4-recorder-lifecycle' || github.head_ref == 'voice/p4-reply-guard' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -823,6 +823,19 @@ jobs:
             sleep 0.2
           done
           RECORDER_NATIVE_LIFECYCLE=1 timeout 200s node voice-client/test/recorder-browser-test.mjs
+          mkdir "$RUNNER_TEMP/reply-guard-scan"
+          python3 -B - "$RUNNER_TEMP/reply-guard-scan" <<'PYCODE'
+          import runpy,sys
+          from pathlib import Path
+          g=runpy.run_path('voice-client/security/prepare-reply-guard.py')
+          for name,(old,new) in g['candidates'](Path.cwd()).items():
+              assert old!=new
+              (Path(sys.argv[1])/(name+'.mjs')).write_text(new,encoding='utf8')
+          PYCODE
+          for f in "$RUNNER_TEMP/reply-guard-scan/"*.mjs; do node --check "$f"; done
+          bash voice-client/security/gdgs-scan.sh --directory "$RUNNER_TEMP/reply-guard-scan"
+          cp "$RUNNER_TEMP/reply-guard-scan/wake-lock.mjs" "$RECORDER_TEST_ROOT/webui/audio-ui.mjs"
+          RECORDER_REPLY_GUARD=1 timeout 110s node voice-client/test/recorder-browser-test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: s3voice-native-lifecycle-one-file-candidate
